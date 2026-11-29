@@ -122,7 +122,7 @@ namespace
         bool syncCompletion     = true;
         bool dropExtraBotQuests = true;   // the companion follows the owner out of a quest too
         uint32 dropExtraGrace     = 120;  // seconds before an extra quest counts as abandoned
-        bool requireGrouped     = true;
+        bool requireGrouped     = false;
         bool allowCreate        = true;   // may this module mint a companion from the pool?
         bool skipInCombat       = true;
         bool skipTimedQuests    = true;
@@ -141,10 +141,10 @@ namespace
         float handInNear         = 40.0f;  // HandInMode 2: remind beyond this distance, yards
         uint32 handInDelaySeconds = 20;    // a finished quest is visible this long before it rewards
         uint32 catchUpIdleSeconds = 120;   // how long the count must sit still first
-        uint32 intervalSeconds  = 20;
+        uint32 intervalSeconds  = 30;
         uint32 heartbeatSeconds = 300;  // Debug >= 2 heartbeat window (0 = off)
         uint32 levelMode        = 1;   // 0 off, 1 raise to owner, 2 exact
-        uint32 notifySkipped    = 1;   // 0 off, 1 class/race only, 2 all refusals
+        uint32 notifySkipped    = 2;   // 0 off, 1 class/race only, 2 all refusals
         bool tidyInventory     = true;
         bool sellJunk          = true;      // confirmed junk only, at a vendor
         bool trimSurplus       = true;      // spare trade goods, at a vendor, only when bags are tight
