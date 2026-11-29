@@ -17,7 +17,7 @@ Roles/gear/talents/strategies are described in `docs/companion-roles.md`.
 
 ```sh
 python -B -m unittest discover -s tests      # 389 tests, 13 skipped
-python -B addon/CompanionSync/test_parse.py  # payload parsing, 14 cases
+python -B addon/CompanionSync/test_parse.py  # payload parsing, 15 cases
 python -B tests/lua_sandbox.py               # both Lua files load and answer
 ```
 

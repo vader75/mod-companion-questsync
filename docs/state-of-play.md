@@ -4,7 +4,7 @@ What changed in the layout, and the rules that follow from it. Any session worki
 module should read this before touching files — the copies used to drift and this is how
 that was fixed.
 
-*Last updated: 25 November 2026, at `6fcbd15`. If you are picking this module up in a fresh
+*Last updated: 29 November 2026, at `a019aef`. If you are picking this module up in a fresh
 session, read this page, then `README.md` (install, commands, config, test commands) and
 `docs/companion-roles.md` (roles → gear/talents/strategies).*
 
@@ -63,10 +63,10 @@ module, so they now live in `docs/` here.
   that touches companion behaviour.
 - The lifecycle report is a dated snapshot (r76, 12–13 November). History, not design.
 
-## Verified at this revision (`6fcbd15`, 25 Nov 2026)
+## Verified at this revision (`a019aef`, 29 Nov 2026)
 
-- `python -B -m unittest discover -s tests` — 369 passed, 13 skipped
-- `python -B addon/CompanionSync/test_parse.py` — 14/14 payload cases
+- `python -B -m unittest discover -s tests` — 376 passed, 13 skipped
+- `python -B addon/CompanionSync/test_parse.py` — 15/15 payload cases
 - `python -B tests/lua_sandbox.py` — PASS (Core.lua and UI.lua load, launcher built, `/csync` answers)
 - Lua syntax compiles for `CompanionPins.lua`, `CompanionSync/Core.lua`, `CompanionSync/UI.lua`
 - `src/mod_companion_questsync.cpp` byte-identical across the working clone, the realm clone
