@@ -1,17 +1,19 @@
 diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFactory.cpp
+index 16e561c7..c7f47f17 100644
 --- a/src/Bot/Factory/PlayerbotFactory.cpp
 +++ b/src/Bot/Factory/PlayerbotFactory.cpp
-@@ -4,6 +4,9 @@
+@@ -5,6 +5,10 @@
   */
  
  #include "PlayerbotFactory.h"
 +#include "PlayerbotInitializationPolicy.h"
 +
 +#include <atomic>
- 
- #include <array>
- #include <utility>
-@@ -549,8 +552,29 @@
++
+ #include "SpellHistory.h"
+ #include "PlayerbotsDatabase.h"
+ #include "AccountMgr.h"
+@@ -824,8 +828,29 @@ void PlayerbotFactory::Prepare()
      }
  }
  
@@ -38,10 +40,10 @@ diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFac
 +    if (Playerbots::ShouldDeferInitialization(bot->GetGUID().GetCounter()))
 +        return;
 +
-     // if (sPlayerbotAIConfig.disableRandomLevels)
-     // {
+     // if (sPlayerbotAIConfig.DisableRandomLevels)
      //     return;
-@@ -2556,8 +2580,22 @@
+ 
+@@ -2901,8 +2926,22 @@ inline Item* StoreNewItemInInventorySlot(Player* player, uint32 newItemId, uint3
  //     }
  // }
  
@@ -64,7 +66,7 @@ diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFac
      for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < INVENTORY_SLOT_BAG_END; ++slot)
      {
          uint32 newItemId = 51809;
-@@ -2674,14 +2712,14 @@
+@@ -3019,14 +3058,14 @@ void PlayerbotFactory::EnchantItem(Item* item)
      bot->ApplyEnchantment(item, PERM_ENCHANTMENT_SLOT, true);
  }
  
@@ -73,7 +75,7 @@ diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFac
  {
      dest = 0;
  
-     if (Item* pItem = Item::CreateItem(item, 1, bot, false, 0, true))
+     if (Item* pItem = Item::CreateItem(item, 1, bot))
      {
 -        InventoryResult result = botAI ? botAI->CanEquipItem(slot, dest, pItem, true, true)
 -                                       : bot->CanEquipItem(slot, dest, pItem, true, true);
@@ -83,28 +85,30 @@ diff --git a/src/Bot/Factory/PlayerbotFactory.cpp b/src/Bot/Factory/PlayerbotFac
          delete pItem;
          return result == EQUIP_ERR_OK;
 diff --git a/src/Bot/Factory/PlayerbotFactory.h b/src/Bot/Factory/PlayerbotFactory.h
+index 6c97ad0c..ac15c53b 100644
 --- a/src/Bot/Factory/PlayerbotFactory.h
 +++ b/src/Bot/Factory/PlayerbotFactory.h
-@@ -86,6 +86,8 @@
+@@ -93,6 +93,8 @@ public:
      void InitFood();
      void InitMounts();
      void InitBags(bool destroyOld = true);
 +    // Explicit caller-owned bag grant: no replacement, persistence or other factory steps.
 +    bool EquipEmptyBagSlot(uint8 slot, uint32 item);
-     // forcePvp (WL, v1.7.0): score gems/enchants with the calculator's PvP weights
-     // (resilience +7) instead of PvE. Default false = unchanged behaviour for bots.
-     void ApplyEnchantAndGemsNew(bool destroyOld = true, bool forcePvp = false);
-@@ -159,7 +161,7 @@
+     void ApplyEnchantAndGemsNew(bool destroyOld = true);
+     void InitInstanceQuests();
+     void UnbindInstance();
+@@ -164,7 +166,7 @@ private:
      // void InitSecondEquipmentSet();
      // void InitEquipmentNew(bool incremental);
      bool CanEquipItem(ItemTemplate const* proto);
 -    bool CanEquipUnseenItem(uint8 slot, uint16& dest, uint32 item);
 +    bool CanEquipUnseenItem(uint8 slot, uint16& dest, uint32 item, bool swap = true);
      static bool IsPrimaryTradeSkill(uint16 skillId);
-     static bool IsGatheringTradeSkill(uint16 skillId);
-     static bool IsCraftingTradeSkill(uint16 skillId);
+     static bool IsSecondaryTradeSkill(uint16 skillId);
+     static uint16 GetTrainerSpellTradeSkill(Trainer::Spell const* trainerSpell);
 diff --git a/src/Bot/PlayerbotInitializationPolicy.h b/src/Bot/PlayerbotInitializationPolicy.h
 new file mode 100644
+index 00000000..c84d3324
 --- /dev/null
 +++ b/src/Bot/PlayerbotInitializationPolicy.h
 @@ -0,0 +1,17 @@
@@ -125,22 +129,25 @@ new file mode 100644
 +}
 +
 +#endif
+\ No newline at end of file
 diff --git a/src/Bot/PlayerbotMgr.cpp b/src/Bot/PlayerbotMgr.cpp
+index fa32c22c..96e97499 100644
 --- a/src/Bot/PlayerbotMgr.cpp
 +++ b/src/Bot/PlayerbotMgr.cpp
-@@ -25,6 +25,7 @@
+@@ -21,6 +21,7 @@
+ #include "ObjectMgr.h"
  #include "PlayerbotAIConfig.h"
- #include "PlayerbotRepository.h"
  #include "PlayerbotFactory.h"
 +#include "PlayerbotInitializationPolicy.h"
+ #include "PlayerbotGuildMgr.h"
  #include "PlayerbotOperations.h"
- #include "PlayerbotSecurity.h"
- #include "PlayerbotTextMgr.h"
-@@ -751,6 +752,11 @@
-     if (!addClassBot)
-         return "ERROR: You can not use this command on non-addclass bot.";
+ #include "PlayerbotRepository.h"
+@@ -787,6 +788,12 @@ std::string const PlayerbotHolder::ProcessBotCommand(std::string const cmd, Obje
+             return "ERROR: You can only use this command on addclass bots.";
+     }
  
-+    // Report a veto rather than claiming success for an explicit initialization.
++    // A companion body's kit belongs to the module, so native initialization is deferred:
++    // say so rather than returning "ok" for an init that never ran.
 +    if ((cmd.starts_with("init=") || cmd == "level" || cmd == "levelup" || cmd == "random") &&
 +        Playerbots::ShouldDeferInitialization(bot->GetGUID().GetCounter()))
 +        return "ERROR: Native initialization is deferred for this bot.";
