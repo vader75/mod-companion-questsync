@@ -10731,6 +10731,16 @@ private:
         // anybody can ask - and only when the realm asked for that (PoolAutoStock).
         StockPool(true);
 
+        // Left off, the same realm gets the diagnosis instead of a blank card: how many
+        // bodies are waiting, and the one line that stocks them.
+        if (!_announced || reload)
+        {
+            std::string const advice = PoolAdvice();
+
+            if (!advice.empty())
+                LOG_WARN("server.loading", "[CompanionQuestSync] empty companion pool: {}", advice);
+        }
+
         if (!g_tableReady)
         {
             if (!g_tableWarned || reload)
@@ -11982,7 +11992,14 @@ public:
 
         std::string const line = BuildPoolStockLine();
         if (line.empty())
+        {
             handler->PSendSysMessage("|cffff8000Companion quest sync|r: the pool is empty right now.");
+
+            std::string const advice = PoolAdvice();
+
+            if (!advice.empty())
+                handler->PSendSysMessage("|cffaaaaaa  {}|r", advice);
+        }
 
         return true;
     }

@@ -53,6 +53,46 @@ namespace
                 sConfigMgr->GetOption<uint32>("AuctionHouseBot.Account", 0));
     }
 
+    /// Free stock the picker would offer right now.
+    uint32 FreeStockCount()
+    {
+        if (QueryResult row = CharacterDatabase.Query(
+                "SELECT COUNT(*) FROM cq_companion_custody WHERE module = 'cq' AND state = 'free' "
+                "AND owner_guid = 0"))
+            return row->Fetch()[0].Get<uint32>();
+
+        return 0;
+    }
+
+    /// What a realm with an empty pool should do about it, or nothing at all.
+    ///
+    /// The first thing a new realm hits is an empty pool with hundreds of bodies behind it,
+    /// and "the pool is empty" is not an answer - it is the start of one. So: when automatic
+    /// stocking is off and there is free stock nowhere, name the eligible count and the one
+    /// line that fixes it, once at boot and again wherever a player is told the pool is
+    /// empty. It stays silent when there is genuinely nothing to stock, because a hint that
+    /// fires on a realm with no AddClass bodies is noise, not help.
+    std::string PoolAdvice()
+    {
+        if (!g_custodyReady || g_cfg.poolAutoStock || FreeStockCount())
+            return {};
+
+        std::string const accounts = AddClassAccountCsv();
+        if (accounts.empty())
+            return "no AddClass accounts are registered in playerbots_account_type, so there is nothing to stock";
+
+        uint32 eligible = 0;
+        if (QueryResult row = CharacterDatabase.Query("SELECT COUNT(*)" + AutoStockEligibleClause(accounts)))
+            eligible = row->Fetch()[0].Get<uint32>();
+
+        if (!eligible)
+            return {};
+
+        return fmt::format("{} eligible level-one body(ies) are waiting to be reserved - set "
+                           "CompanionQuestSync.PoolAutoStock = 1 to stock them automatically, or insert their "
+                           "cq_companion_custody rows by hand (docs/companion-custody.md)", eligible);
+    }
+
     /// Reserve every eligible body that nothing has reserved yet. Idempotent: a second
     /// call reserves nothing, because its own rows now exist.
     ///

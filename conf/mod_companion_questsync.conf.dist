@@ -96,7 +96,11 @@
 #        tables, the AuctionHouseBot account or the AuctionHouseBot guid list it.
 #        Rows written this way say so in cq_companion_custody.reviewed_by, so
 #        automatic stock stays distinguishable from stock an operator checked.
-#        Turn it off on a shared realm where stock is reviewed by hand.
+#        Left off, an empty pool is not silence: boot logs how many eligible
+#        bodies are waiting and the line that stocks them, and
+#        .companionsync pool says the same to a player. It stays off by default
+#        because on a shared realm an AddClass body can be somebody's own alt -
+#        a claim renames the body and hands it to a stranger.
 #        Default: 0
 #
 #    Legacy and historical compatibility bindings always reserve their bodies.

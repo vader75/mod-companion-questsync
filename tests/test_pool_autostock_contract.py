@@ -67,6 +67,34 @@ class PoolAutoStockEligibility(unittest.TestCase):
         self.assertIn("'free', 0, '", STOCK)  # state free, owner 0
 
 
+
+class EmptyPoolDiagnosis(unittest.TestCase):
+    """Off by default means a new realm has to be told what is missing, not just refused."""
+
+    def test_off_by_default_still_explains_itself(self):
+        self.assertIn("PoolAdvice", STOCK)
+        self.assertIn("PoolAutoStock = 1", STOCK)
+        boot = SOURCE.split("StockPool(true);", 1)[1]
+        self.assertIn("empty companion pool: {}", boot.split("g_bindingCache.clear();", 1)[0])
+        self.assertIn("LOG_WARN", boot.split("g_bindingCache.clear();", 1)[0])
+
+    def test_the_pool_command_names_the_fix_not_just_the_symptom(self):
+        command = SOURCE.split("static bool HandlePoolCommand", 1)[1]
+        body = command.split("return true;", 1)[0]
+        self.assertIn("the pool is empty right now", body)
+        self.assertIn("PoolAdvice()", body)
+
+    def test_it_stays_quiet_when_there_is_nothing_to_stock(self):
+        advice = STOCK.split("std::string PoolAdvice()", 1)[1].split("uint32 StockPool", 1)[0]
+        self.assertIn("!g_custodyReady", advice)
+        self.assertIn("g_cfg.poolAutoStock", advice)
+        self.assertIn("FreeStockCount()", advice)
+        self.assertIn("if (!eligible)", advice)
+        self.assertIn("nothing to stock", advice)
+
+    def test_the_default_is_still_off(self):
+        self.assertIn("CompanionQuestSync.PoolAutoStock = 0", CONF)
+
 class PoolAutoStockHooks(unittest.TestCase):
     def test_a_new_realm_reserves_stock_at_boot(self):
         boot = SOURCE.split("EnsurePoolLedger();", 1)[1]
