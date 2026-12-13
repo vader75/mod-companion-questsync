@@ -166,6 +166,8 @@ namespace
         bool guardFlankAggro    = false;
         bool tankFirst         = false;
         float tankFirstDistance = 10.0f;
+        // After a hand-in, name the next quest in the chain the companion just closed.
+        bool chainLookahead    = true;
         uint32 roleChangeCooldown = 60;     // seconds between role changes for one companion (0 = off)
         uint32 specFollowRole = 2;          // 0 off, 1 log the decision, 2 restore or build talents
         uint32 specMinLevel = 10;           // the first level with native talent points
@@ -821,6 +823,7 @@ namespace
         g_cfg.guardFlankAggro = sConfigMgr->GetOption<bool>("CompanionQuestSync.GuardFlankAggro", false);
         g_cfg.tankFirst = sConfigMgr->GetOption<bool>("CompanionQuestSync.TankFirst", false);
         g_cfg.tankFirstDistance = std::clamp(sConfigMgr->GetOption<float>("CompanionQuestSync.TankFirstDistance", 10.0f), 5.0f, 20.0f);
+        g_cfg.chainLookahead = sConfigMgr->GetOption<bool>("CompanionQuestSync.ChainLookahead", true);
         g_cfg.roleChangeCooldown = sConfigMgr->GetOption<uint32>("CompanionQuestSync.RoleChangeCooldown", 60);
         g_cfg.specFollowRole = sConfigMgr->GetOption<uint32>("CompanionQuestSync.SpecFollowRole", 2);
         g_cfg.specMinLevel = sConfigMgr->GetOption<uint32>("CompanionQuestSync.SpecMinLevel", 10);
@@ -988,7 +991,6 @@ namespace
                      owner->GetName(), uint32(priority), uint32(note.priority), text);
         }
     }
-
 
     void PurgeCompanionState(uint32 botGuid)
     {
@@ -3197,6 +3199,148 @@ namespace
             spot.zone = ZoneAt(spot.map, spot.phase, spot.x, spot.y, spot.z);
         return spot;
     }
+
+    /// Where a quest *starts*, per quest id, read once from the world database.
+    ///
+    /// The mirror of the ender cache above, for the same reason: a chain's next step has
+    /// to be named with a place the player can walk to, and the quest template carries no
+    /// coordinates at all. Creatures and game objects both start quests, so both are read.
+    std::string MapCoords(float x, float y, uint32 zoneId);            // defined below
+    std::string ZoneName(uint32 zoneId, char const* fallback);         // defined below
+
+    std::unordered_map<uint32, std::vector<EnderSpot>> g_starterSpawns;
+
+    std::vector<EnderSpot> const& StarterSpawns(uint32 questId)
+    {
+        auto [it, load] = g_starterSpawns.try_emplace(questId);
+        if (!load)
+            return it->second;
+
+        QueryResult result = WorldDatabase.Query(
+            "SELECT ct.name, c.position_x, c.position_y, c.position_z, c.map, cs.id, c.zoneId, c.phaseMask, 0 "
+            "FROM creature_queststarter cs JOIN creature_template ct ON ct.entry = cs.id "
+            "JOIN creature c ON c.id1 = cs.id WHERE cs.quest = {} "
+            "UNION ALL "
+            "SELECT gt.name, g.position_x, g.position_y, g.position_z, g.map, gs.id, g.zoneId, g.phaseMask, 1 "
+            "FROM gameobject_queststarter gs JOIN gameobject_template gt ON gt.entry = gs.id "
+            "JOIN gameobject g ON g.id = gs.id WHERE gs.quest = {} ORDER BY 5, 6, 2, 3, 4",
+            questId, questId);
+        if (!result)
+            return it->second;
+
+        do
+        {
+            Field* f = result->Fetch();
+            it->second.push_back({ true, f[5].Get<uint32>(), f[0].Get<std::string>(),
+                                   f[1].Get<float>(), f[2].Get<float>(), f[3].Get<float>(),
+                                   f[4].Get<uint32>(), f[6].Get<uint32>(), f[7].Get<uint32>(),
+                                   f[8].Get<uint32>() != 0 });
+        } while (result->NextRow());
+
+        return it->second;
+    }
+
+    /// The nearest spawn on the companion's own map, so the whisper can say "ahead of you"
+    /// about a place the companion could actually be led to.
+    EnderSpot FindQuestStarter(Player* bot, uint32 questId)
+    {
+        EnderSpot const* nearest = nullptr;
+        float best = 0.0f;
+
+        for (EnderSpot const& candidate : StarterSpawns(questId))
+        {
+            if (candidate.map != bot->GetMapId() || !(candidate.phase & bot->GetPhaseMask()))
+                continue;
+
+            float const dist = bot->GetDistance(candidate.x, candidate.y, candidate.z);
+            if (nearest && !(dist < best))
+                continue;
+
+            nearest = &candidate;
+            best = dist;
+        }
+
+        EnderSpot spot = nearest ? *nearest : EnderSpot{};
+        if (spot.found && !spot.zone)
+            spot.zone = ZoneAt(spot.map, spot.phase, spot.x, spot.y, spot.z);
+        return spot;
+    }
+
+    /// "…, about 40 yards ahead" - direction without a compass, because a player reads
+    /// positions relative to themselves, not to the map's north.
+    std::string WhereFromOwner(Player* owner, float x, float y, float z)
+    {
+        if (!owner || owner->GetMapId() == 0)
+            return std::string();
+
+        constexpr float kHalfTurn = 1.5707963f;
+        constexpr float kFullTurn = 3.1415927f;
+
+        float const dist = owner->GetDistance(x, y, z);
+        std::string out = "about " + std::to_string(uint32(std::max(5.0f, dist))) + " yards";
+
+        float const rel = Position::NormalizeOrientation(owner->GetAngle(x, y) - owner->GetOrientation());
+        // Only ahead/behind: left and right depend on a sign convention that reads
+        // backwards on one axis, and a wrong "to your left" is worse than no direction.
+        out += (rel > kHalfTurn && rel < 3.0f * kFullTurn / 2.0f) ? " behind us" : " ahead of us";
+        return out;
+    }
+
+    /// After a hand-in, what the chain asks of the companion next.
+    ///
+    /// The module already walks prerequisite chains in the other direction (it credits the
+    /// ancestors a companion never walked). This is the same chain read forwards: the player
+    /// has just watched a quest close, which is the one moment "and the next one is over
+    /// there" is welcome rather than chatter.
+    void NoteNextInChain(Player* owner, Player* bot, Quest const* closed)
+    {
+        if (!g_cfg.chainLookahead || !owner || !bot || !closed)
+            return;
+
+        uint32 nextId = closed->GetNextQuestInChain();
+        if (!nextId)
+            nextId = closed->GetNextQuestId();
+        if (!nextId || nextId == closed->GetQuestId())
+            return;
+
+        Quest const* next = sObjectMgr->GetQuestTemplate(nextId);
+        if (!next || next->IsRepeatable() || next->IsSeasonal())
+            return;
+
+        // The reward handler can auto-accept the follow-up: then there is no giver to
+        // point at, and the honest line is that the companion is already on it.
+        QuestStatus const status = bot->GetQuestStatus(nextId);
+        if (status == QUEST_STATUS_INCOMPLETE || status == QUEST_STATUS_COMPLETE)
+        {
+            Note(owner, 1, "That closes '" + closed->GetTitle() + "' - and '" + next->GetTitle() +
+                     "' is already in my log.", nextId);
+            return;
+        }
+
+        if (status != QUEST_STATUS_NONE && status != QUEST_STATUS_FAILED)
+            return;
+
+        EnderSpot const spot = FindQuestStarter(bot, nextId);
+        if (!spot.found)
+            return;
+
+        std::string text = "That closes '" + closed->GetTitle() + "'. '" + next->GetTitle() + "' waits with " + spot.name;
+
+        uint32 const ourZone = bot->GetZoneId();
+        if (spot.map == bot->GetMapId())
+            text += ", " + WhereFromOwner(owner, spot.x, spot.y, spot.z);
+        else if (spot.zone && spot.zone != ourZone)
+        {
+            text += " in " + ZoneName(spot.zone, "another zone");
+            std::string const coords = MapCoords(spot.x, spot.y, spot.zone);
+            if (!coords.empty())
+                text += " (" + coords + ")";
+        }
+
+        text += ". Shall we?";
+        Note(owner, 1, text, nextId);
+    }
+
 
     /// "map 52, 34" for a world position, in the client's own 0-100 scale, so the
     /// player can plot the spot themselves even when the map will not show a pin for
@@ -6517,6 +6661,10 @@ namespace
                     SayToOwner(bot, owner, "For '" + quest->GetTitle() + "' I kept the " +
                                std::string(kept->Name1) + " - the choice was mine to make.", 90);
             }
+
+            // And what the chain asks for next: a closed quest is the one moment a player
+            // is looking at the log, so the follow-up is named with a place to walk to.
+            NoteNextInChain(owner, bot, quest);
         }
 
         // Several quests can turn ready in one pass; the invitation the player hears

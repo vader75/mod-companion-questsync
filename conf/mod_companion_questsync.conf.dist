@@ -307,6 +307,13 @@ CompanionQuestSync.GuardFlankAggro = 0
 CompanionQuestSync.TankFirst = 0
 CompanionQuestSync.TankFirstDistance = 10.0
 
+# After a companion hands a quest in, name the next quest in that chain: which NPC or object
+# starts it, and how far away it is. One line, at the one moment a player is looking at their
+# quest log. It is a whisper only - nothing is accepted on the player's behalf, and the
+# companion still takes the follow-up through the normal sync.
+# Default: 1
+CompanionQuestSync.ChainLookahead = 1
+
 # A role is not a checkbox: it drives strategies, and it will drive a respec and a gear swap.
 # So a companion may be given a new role once per this many seconds, and only out of combat -
 # a pending change waits while either character is fighting or trading. The addon's Apply button
