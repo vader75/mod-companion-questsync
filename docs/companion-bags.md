@@ -39,7 +39,9 @@ once, ever - it fills empty bag slots only and never replaces a bag the player
 already has. The award lives per character in `cq_owner_starter_bags`
 (`sql/companion-owner-starter-bags.sql`), claimed with a UUID token read-back so a
 relog cannot double up, and a character that throws its bags away is not topped up:
-the row means spent. Off by default, because giving containers to players is a
+the row means spent. A pool body is never a player: the account type table decides,
+not `IsBotSession`, because a random bot's AI is attached after login and looks like
+a player at that moment. Off by default, because giving containers to players is a
 server's policy choice. Boot names the missing half (`sql/…` or the file) instead of
 quietly doing nothing.
 

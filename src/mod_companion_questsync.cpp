@@ -6037,6 +6037,21 @@ namespace
 #endif
     }
 
+    /// True when the account belongs to the Playerbots pool rather than to a person.
+    ///
+    /// `IsBotSession` cannot answer this in `OnPlayerLogin`: a random bot's PlayerbotAI is
+    /// attached *after* `LoginPlayer` returns, so every pool body still looks like a player
+    /// at that moment. The account type table is the one thing already true - which is how a
+    /// first run handed 139 RNDBOT characters a player's starter bags.
+    bool IsPoolAccount(uint32 accountId)
+    {
+        if (!accountId)
+            return true;
+
+        return static_cast<bool>(PlayerbotsDatabase.Query(
+            "SELECT 1 FROM playerbots_account_type WHERE account_id = {} LIMIT 1", accountId));
+    }
+
     /// Give the player's own character the same start the companions get.
     ///
     /// The bags the module equips are companion bags; a character that has just been
@@ -6050,7 +6065,9 @@ namespace
         if (!g_cfg.ownerBags || !g_ownerBagTable || !player)
             return;
         if (!player->GetSession() || IsBotSession(player->GetSession()))
-            return;                                     // a pool body is not a player
+            return;                                     // an owned companion is not a player
+        if (IsPoolAccount(player->GetSession()->GetAccountId()))
+            return;                                     // a pool body is not a person
 
         ItemTemplate const* proto = sObjectMgr->GetItemTemplate(kStarterBagItem);
         if (!proto || proto->Class != ITEM_CLASS_CONTAINER || proto->ContainerSlots != 24 ||

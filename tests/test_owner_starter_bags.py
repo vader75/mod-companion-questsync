@@ -34,6 +34,15 @@ class TheGrant(unittest.TestCase):
         body = SOURCE.split("void HandleOwnerStarterBags(Player* player)", 1)[1].split("/// Give the companion somewhere", 1)[0]
         self.assertIn("IsBotSession(player->GetSession())", body)
 
+    def test_a_pool_body_is_not_a_person(self):
+        # Regression: a bot's PlayerbotAI is attached after LoginPlayer, so IsBotSession is
+        # still false inside OnPlayerLogin and 139 RNDBOT characters got the grant.
+        body = SOURCE.split("void HandleOwnerStarterBags(Player* player)", 1)[1].split("/// Give the companion somewhere", 1)[0]
+        self.assertIn("IsPoolAccount(player->GetSession()->GetAccountId())", body)
+        helper = SOURCE.split("bool IsPoolAccount(uint32 accountId)", 1)[1].split("/// Give the player's own character", 1)[0]
+        self.assertIn("FROM playerbots_account_type WHERE account_id = {}", helper)
+        self.assertIn("PlayerbotsDatabase.Query", helper)
+
     def test_it_only_fills_empty_slots(self):
         body = SOURCE.split("void HandleOwnerStarterBags(Player* player)", 1)[1].split("/// Give the companion somewhere", 1)[0]
         self.assertIn("if (player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))", body)
