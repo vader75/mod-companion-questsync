@@ -31,6 +31,18 @@ in `src/mod_companion_questsync.cpp` next to the policies that use them.
 | Bags tight near a merchant | Restocking stops until the pack is under control | Never buy into a wall |
 | Kit lags the level raised for it | Equipment slots re-geared incrementally at claim and every 5 levels | A pool body is a level-1 starter; Playerbots dresses it for its real level |
 
+## The player's own bags
+
+Everything above is the companion's pack. A character rolled on a realm with
+`OwnerStarterBags = 1` is handed the same four Portable Holes on its next login,
+once, ever - it fills empty bag slots only and never replaces a bag the player
+already has. The award lives per character in `cq_owner_starter_bags`
+(`sql/companion-owner-starter-bags.sql`), claimed with a UUID token read-back so a
+relog cannot double up, and a character that throws its bags away is not topped up:
+the row means spent. Off by default, because giving containers to players is a
+server's policy choice. Boot names the missing half (`sql/…` or the file) instead of
+quietly doing nothing.
+
 ## Order of operations
 
 `SellBagSurplus` runs immediately before `RestockNearVendor` on the periodic pass, so a

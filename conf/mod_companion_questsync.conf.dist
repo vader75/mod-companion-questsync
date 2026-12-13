@@ -420,6 +420,15 @@ CompanionQuestSync.AutoTrade = 1
 CompanionQuestSync.ExtraBagItem = 20400
 CompanionQuestSync.ExtraBags = 4
 
+#    Give the player's own character four 24-slot bags (Portable Hole, 51809)
+#    once, ever - on its next login, recorded per character in
+#    cq_owner_starter_bags (apply sql/companion-owner-starter-bags.sql).
+#    Empty-slot fill only: a bag the player already has is never replaced, and
+#    a character that has already been given them is never topped up.
+#    Default: 0 - a server that hands out containers to its players is making a
+#    policy choice, so it opts in.
+CompanionQuestSync.OwnerStarterBags = 0
+
 
 #    CompanionQuestSync.ExtraBagItem / ExtraBags
 #        Ordinary upkeep: any empty bag slot is filled

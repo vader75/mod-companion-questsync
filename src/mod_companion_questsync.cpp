@@ -190,6 +190,7 @@ namespace
         bool autoTrade         = true;      // beside you with something spare: the trade opens itself
         uint32 extraBagItem    = 20400;     // Pumpkin Bag, 16 slots, no level requirement
         uint32 extraBags       = 4;         // bag slots to fill with it (0 = off)
+        bool   ownerBags       = false;     // same bags for the player's own character, once
 
         uint32 keepFreeSlots   = 2;
         uint32 bagMargin       = 8;  // the tidy ladder starts this many slots before the wall
@@ -872,6 +873,7 @@ namespace
         g_cfg.autoTrade          = sConfigMgr->GetOption<bool>("CompanionQuestSync.AutoTrade", true);
         g_cfg.extraBagItem       = sConfigMgr->GetOption<uint32>("CompanionQuestSync.ExtraBagItem", 20400);
         g_cfg.extraBags          = sConfigMgr->GetOption<uint32>("CompanionQuestSync.ExtraBags", 4);
+        g_cfg.ownerBags          = sConfigMgr->GetOption<bool>("CompanionQuestSync.OwnerStarterBags", false);
 
         g_cfg.keepFreeSlots      = sConfigMgr->GetOption<uint32>("CompanionQuestSync.KeepFreeSlots", 2);
         g_cfg.bagMargin          = sConfigMgr->GetOption<uint32>("CompanionQuestSync.BagMargin", 8);
@@ -1080,6 +1082,7 @@ namespace
 
     bool g_custodyReady = false;
     bool g_starterBagsReady = false;
+    bool g_ownerBagTable = false;
 
     bool CharacterTableExists(char const* table)
     {
@@ -5951,6 +5954,27 @@ namespace
         return static_cast<bool>(CharacterDatabase.Query("SELECT 1" + CurrentCustodyClause(true) + identity + match));
     }
 
+    /// Spend a character's one-off starter-bag award, and report whether *this* call spent it.
+    ///
+    /// DirectExecute cannot say whether it inserted, so the insert carries a unique token and
+    /// the read-back asks for that token: a second login finds the earlier token and loses.
+    /// A crash between the claim and the inventory save loses the bags rather than reissuing
+    /// them, the same way the companion award behaves.
+    bool ClaimOwnerStarterBags(uint32 guid)
+    {
+        QueryResult id = CharacterDatabase.Query("SELECT UUID()");
+        if (!id)
+            return false;
+
+        std::string const token = id->Fetch()[0].Get<std::string>();
+        CharacterDatabase.DirectExecute(
+            "INSERT INTO cq_owner_starter_bags (owner_guid, token) VALUES ({}, '{}') "
+            "ON DUPLICATE KEY UPDATE token = token", guid, token);
+
+        return static_cast<bool>(CharacterDatabase.Query(
+            "SELECT 1 FROM cq_owner_starter_bags WHERE owner_guid = {} AND token = '{}'", guid, token));
+    }
+
     // True means do not run the ordinary bag fallback on this visit (pending,
     // attempted, or authority uncertain). Both verified summon and upkeep can
     // be the first to see a controlled session, including after a restart.
@@ -6011,6 +6035,56 @@ namespace
 #else
         return false;
 #endif
+    }
+
+    /// Give the player's own character the same start the companions get.
+    ///
+    /// The bags the module equips are companion bags; a character that has just been
+    /// rolled still walks out of the starting area with one 16-slot backpack. With this
+    /// on, a character is handed four 24-slot bags once, ever - recorded per character in
+    /// `cq_owner_starter_bags`, not inferred from "has no bags", so a player who empties
+    /// their bags on purpose is not topped up every login. Only empty slots are filled;
+    /// a bag the player already has is never replaced.
+    void HandleOwnerStarterBags(Player* player)
+    {
+        if (!g_cfg.ownerBags || !g_ownerBagTable || !player)
+            return;
+        if (!player->GetSession() || IsBotSession(player->GetSession()))
+            return;                                     // a pool body is not a player
+
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(kStarterBagItem);
+        if (!proto || proto->Class != ITEM_CLASS_CONTAINER || proto->ContainerSlots != 24 ||
+            proto->BagFamily != 0)
+        {
+            LOG_ERROR("server.loading", "[CompanionQuestSync] owner starter bags off: item {} is not a standard "
+                      "24-slot bag", kStarterBagItem);
+            return;
+        }
+
+        if (!ClaimOwnerStarterBags(player->GetGUID().GetCounter()))
+            return;                                     // already had them, or this attempt lost the race
+
+        uint32 given = 0;
+        for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < INVENTORY_SLOT_BAG_END; ++slot)
+        {
+            if (player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                continue;
+
+            uint16 dest = 0;
+            uint16 const expected = (uint16(INVENTORY_SLOT_BAG_0) << 8) | slot;
+            if (player->CanEquipNewItem(slot, dest, kStarterBagItem, false) == EQUIP_ERR_OK && dest == expected &&
+                !player->GetItemByPos(expected) && player->EquipNewItem(dest, kStarterBagItem, true))
+                ++given;
+        }
+
+        if (!given)
+            return;                                     // the record is still spent - see ClaimOwnerStarterBags
+
+        auto trans = CharacterDatabase.BeginTransaction();
+        player->SaveInventoryAndGoldToDB(trans);
+        CharacterDatabase.CommitTransaction(trans);
+        LOG_INFO("server.loading", "[CompanionQuestSync] {} given {} starter bag(s) of {} slots ({} free slot(s) now)",
+                 player->GetName(), given, proto->ContainerSlots, player->GetFreeInventorySpace());
     }
 
     /// Give the companion somewhere to put things.
@@ -10724,6 +10798,7 @@ private:
         LoadSettings();
         g_custodyReady = false;
         g_starterBagsReady = false;
+        g_ownerBagTable = false;
         g_tableReady = g_cfg.enable && CheckBindingTable();
         CancelPendingDeliveries();
         if (!g_cfg.enable)
@@ -10739,6 +10814,11 @@ private:
             "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() "
             "AND table_name = 'cq_companion_custody' AND column_name = 'starter_bag_attempt'"));
 #endif
+        g_ownerBagTable = g_tableReady && static_cast<bool>(CharacterDatabase.Query(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() "
+            "AND table_name = 'cq_owner_starter_bags'"));
+        if (g_tableReady && g_cfg.ownerBags && !g_ownerBagTable && (!_announced || reload))
+            LOG_WARN("server.loading", "[CompanionQuestSync] owner starter bags off: apply sql/companion-owner-starter-bags.sql");
         if (g_custodyReady && !g_starterBagsReady && (!_announced || reload))
             LOG_WARN("server.loading", "[CompanionQuestSync] starter bags disabled: require Playerbots initialization policy and companion-starter-bags.sql; claims remain available");
         LoadWorldMapAreas();
@@ -13352,6 +13432,8 @@ public:
 
         if (!player->GetSession() || IsBotSession(player->GetSession()))
             return;
+
+        HandleOwnerStarterBags(player);
 
         ChatHandler handler(player->GetSession());
 
