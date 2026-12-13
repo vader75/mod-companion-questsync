@@ -619,6 +619,24 @@ listener:SetScript("OnEvent", function(_, event, message)
         if G.OnCompanionsChanged then G.OnCompanionsChanged() end
         return
     end
+    local hunt = text:match("^Hunt (.*)$")
+    if hunt then
+        -- name=mode,reach,stored: mode 0 inherits the realm setting, 1 off, 2 on; reach is the
+        -- yards that apply, stored is what the server holds (0 = the realm reach).
+        G.QuestHunt = {}
+        if hunt ~= "none" and hunt ~= "unavailable" then
+            for pair in hunt:gmatch("[^|]+") do
+                local name, mode, reach, stored = pair:match("^([^=]+)=(%d+),(%d+),(%d+)$")
+                if name then
+                    G.QuestHunt[name] = { mode = tonumber(mode), reach = tonumber(reach), stored = tonumber(stored) }
+                end
+            end
+        end
+        G.QuestHuntAvailable = hunt ~= "unavailable"
+        ProtocolActivity()
+        if G.OnCompanionsChanged then G.OnCompanionsChanged() end
+        return
+    end
     local roles = text:match("^Roles (.*)$")
     if roles then
         G.Roles, G.RoleNotes, G.Engage, G.Quiet, G.RoleLockAt = {}, {}, {}, {}, {}

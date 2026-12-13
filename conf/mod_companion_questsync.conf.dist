@@ -314,6 +314,20 @@ CompanionQuestSync.TankFirstDistance = 10.0
 # Default: 1
 CompanionQuestSync.ChainLookahead = 1
 
+# Quest hunt: may a companion start a fight its own quest log still needs, rather than waiting
+# for the player to pull? It only ever targets a creature that is (a) a required kill or (b) an
+# answer for a quest item the companion is still short of, inside the reach below, outdoors,
+# alive, unengaged, and only while both of you are grouped and out of combat. Bosses, critters,
+# civilians and quest givers are never hunted. A companion set to Engage: never never hunts.
+# The individual Hunt choice in CompanionSync overrides the realm default.
+# Default: 0
+CompanionQuestSync.QuestHunt = 0
+
+# How far a hunt may reach, in yards (clamped to 10-60). The companion also has to stay within
+# this distance plus 10 yards of the player, so it cannot wander off alone.
+# Default: 30.0
+CompanionQuestSync.QuestHuntRadius = 30.0
+
 # A role is not a checkbox: it drives strategies, and it will drive a respec and a gear swap.
 # So a companion may be given a new role once per this many seconds, and only out of combat -
 # a pending change waits while either character is fighting or trading. The addon's Apply button

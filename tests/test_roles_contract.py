@@ -95,7 +95,7 @@ class StrategyContract(unittest.TestCase):
         self.assertIn("ReconcileRoles(player);", SOURCE)
 
     def test_role_state_is_purged_with_the_bot_guid(self):
-        body = slice_from("void PurgeCompanionState(", 2600)
+        body = slice_from("void PurgeCompanionState(", 3000)
         self.assertIn("g_roleNotes.erase(botGuid);", body)
         self.assertIn("g_roleApplyAt.erase(botGuid);", body)
 
@@ -251,21 +251,29 @@ class EngagementContract(unittest.TestCase):
         self.assertIn('kEngagePolicies[] = { "auto", "mine", "joined", "never" }', SOURCE)
 
     def test_policy_is_held_with_the_passive_strategy(self):
-        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 4600)
+        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 6000)
         self.assertIn('"+passive"', body)
         self.assertIn('"-passive"', body)
 
     def test_joined_lifts_passive_only_while_the_owner_fights(self):
         # joined and mine now share one stance rule: passive only while the owner is idle
-        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 4600)
-        self.assertIn('(!ownerFighting && policy != "auto")', body)
+        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 6000)
+        self.assertIn('!ownerFighting && policy != "auto"', body)
+
+    def test_a_live_hunt_is_the_one_other_reason_to_lift_passive(self):
+        # mine and joined hold passive only while the owner is idle; a quest hunt is the one
+        # fight the module started itself, and its lease expires on its own
+        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 6000)
+        rule = body.split("bool const wantPassive =", 1)[1].split(";", 1)[0]
+        self.assertIn("!HuntHoldsEngage(bot)", rule)
+        self.assertEqual(rule.count("HuntHoldsEngage"), 1)
 
     def test_never_stays_passive(self):
-        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 4600)
+        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 6000)
         self.assertIn('policy == "never"', body)
 
     def test_auto_touches_nothing(self):
-        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 4600)
+        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 6000)
         self.assertLess(body.index('if (policy == "auto")'), body.index("ChangeStrategy"))
 
     def test_an_unavailable_strategy_is_probed_once_and_reported(self):
@@ -279,9 +287,11 @@ class EngagementContract(unittest.TestCase):
     def test_passive_is_an_idle_stance_never_a_fight_carefully_stance(self):
         # PassiveMultiplier zeroes "attack my target", so holding a bot passive while telling
         # it to attack is a silent no-op - the bug that left a warrior standing still
-        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 4600)
-        self.assertIn('bool const wantPassive = policy == "never" || (!ownerFighting && policy != "auto");',
-                      body)
+        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 6000)
+        rule = body.split("bool const wantPassive =", 1)[1].split(";", 1)[0]
+        self.assertIn('policy == "never"', rule)
+        # idle means idle: no multiplier, no "be careful" stance, just the passive flag
+        self.assertNotIn("multiplier", rule.lower())
 
     def test_the_documented_lever_is_recorded(self):
         text = (ROOT / "docs" / "companion-strategy-map.md").read_text(encoding="utf-8")

@@ -15,11 +15,19 @@ A general-purpose companion and quest-sync module for any **AzerothCore 3.3.5a**
 3. Accept a quest and play normally. The selected companion's **Quests** section shows their active quest count. Use **Group quests** for a comparison or **Map** for locations. With CompanionPins enabled, hover a green `!` for objective details or a gold `?` for a ready hand-in. These markers are separate from your own quest markers. Bring the companion within interaction range of the actual NPC or object to turn in; a location hint alone does not mean the giver is usable.
 4. Use **Dismiss** to send a companion away without giving it up. **Untrack** pauses tracking but keeps ownership and the occupied roster slot. **Release** requests retirement: it does not wipe the character, free its name, or make it available to other players. An operator must finish retirement offline to free the slot.
 
-Both addons are optional: the module can be used with in-game commands alone. Use the addons from the same checkout as the server module where possible. The checked-in versions are CompanionSync **2.10.0** and CompanionPins **1.2.3**; the [CompanionSync TOC](addon/CompanionSync/CompanionSync.toc) and [CompanionPins TOC](addon/CompanionPins/CompanionPins.toc) are the version sources. DragonUI is optional; see the [CompanionSync guide](addon/CompanionSync/README.md) and [CompanionPins guide](addon/CompanionPins/README.md).
+Both addons are optional: the module can be used with in-game commands alone. Use the addons from the same checkout as the server module where possible. The checked-in versions are CompanionSync **2.11.0** and CompanionPins **1.2.3**; the [CompanionSync TOC](addon/CompanionSync/CompanionSync.toc) and [CompanionPins TOC](addon/CompanionPins/CompanionPins.toc) are the version sources. DragonUI is optional; see the [CompanionSync guide](addon/CompanionSync/README.md) and [CompanionPins guide](addon/CompanionPins/README.md).
 
 ### Set combat tactics
 
 On a companion's card, below **Engage**, use **Tank First** to keep melee DPS from rushing a distant pull, **Gap Closers** to limit warrior Charge and Intercept, and **Guard Flanks** to skip optional rear flanking near idle enemies outdoors. **Default** inherits realm policy. For a DPS warrior that runs ahead of the tank, start with **Tank First: On** and **Gap Closers: When safe**. These are action checks, not pathfinding around idle packs. See the [corner-pull test](docs/companion-test-plan.md#t10--combat-tactics).
+
+### Let a companion hunt its own quest
+
+Below **Engage**, **Hunt** decides whether a companion may start a fight its own quest log still needs, and **Reach** says how far it will look. **Default** inherits the realm's `QuestHunt` setting; **Reach: Realm** inherits `QuestHuntRadius`.
+
+The rule is narrow on purpose. A companion only takes a creature that is still owed kill credit for one of its unfinished quests, or one that drops a quest item it is still short of - and only outdoors, on your map, with both of you alive, grouped and out of combat. Bosses, critters, civilians and quest givers are never hunted, nothing is pulled in an instance, and **Engage: never** overrides the switch entirely. The reach is also a leash: the companion has to stay within it plus ten yards of you, so it cannot wander off alone. When it finds something it says so once per kind of prey and goes, rather than narrating the fight.
+
+This is the one case where a companion chooses a target you did not: it is the answer to "finish your own quests while I stand here", not a broader aggressive stance. `.companionsync hunt <name> on` and `.companionsync hunt reach <name> 25` do the same thing from chat, and `.companionsync inspect <name>` prints which answer a companion is actually governed by.
 
 ### Ask for supplies
 
@@ -108,7 +116,7 @@ Keeper stock stays with the companion. The server can offer curated trades autom
 2. From the QuestSync repository root, import the SQL files below. Replace `acore_characters` and `your_db_user` with your realm's actual database and user. Do not import into the world, auth, or Playerbots database.
 
    ```sh
-   for f in companion-questsync companion-custody companion-roles companion-engage companion-quiet \n         companion-role-lock companion-combat-tactics do
+   for f in companion-questsync companion-custody companion-roles companion-engage companion-quiet \n         companion-role-lock companion-combat-tactics companion-quest-hunt; do
      mysql -u your_db_user -p acore_characters < "sql/$f.sql" || break
    done
    ```
@@ -116,7 +124,9 @@ Keeper stock stays with the companion. The server can offer curated trades autom
    The custody files are additive: `companion-roles`, `companion-engage` and `companion-quiet`
    add the `role`, `engage` and `quiet` columns the behaviour controls read, and
    `companion-role-lock` adds `role_changed_at`, the timestamp the rate limit reads.
-   `companion-combat-tactics` adds `combat_tactics` for the three per-companion combat controls. Skip any migrations that are
+   `companion-combat-tactics` adds `combat_tactics` for the three per-companion combat controls, and
+   `companion-quest-hunt` adds `quest_hunt` and `quest_hunt_radius` for the **Hunt** switch and its
+   reach. Skip any migrations that are
    already applied — the module probes for each column and says so instead of pretending, and
    `.companionsync role` answers "roles are not set up yet on this realm" when the column is
    missing.
@@ -152,6 +162,7 @@ All module keys below use the `CompanionQuestSync.` prefix. The [config template
 | `AllowCreate` / `PoolAccountType` | `1` / `2` | Player-side claims need reviewed stock on eligible AddClass accounts. Disabling player creation is not a substitute for guarding all allocators. |
 | `GuardFlankAggro` | `0` | Default for **Guard Flanks**. Skip an optional rear-flank action outdoors if a visible idle hostile is within its current aggro range plus 8 yards. It is not a path check. |
 | `TankFirst` / `TankFirstDistance` | `0` / `10.0` | Default for **Tank First**, and leash in yards (5–20). With a tank present, melee DPS waits before starting an attack, rush, or melee approach. The target must be fighting the tank and both the target and companion must be near the tank. |
+| `QuestHunt` / `QuestHuntRadius` | `0` / `30.0` | Realm default and reach in yards (10–60) for the **Hunt** switch below **Engage**. A hunt only ever starts a fight the companion's own quest log still needs, outdoors, out of combat, with the owner grouped: a required kill or a creature that drops a quest item it is short of. It never touches bosses, critters, civilians, quest givers or instances, and a companion set to **Engage: never** never hunts. |
 | `ChainLookahead` | `1` | After a hand-in, whisper the next quest in that chain once: its title, who or what starts it, and how far away that giver is. A whisper only — nothing is accepted on your behalf, and the companion still takes the follow-up through the normal sync. |
 | `RoleChangeCooldown` | `60` | Seconds before one companion may be given a different role again (pending changes wait while the companion or the player is fighting or trading). The panel stages a role and an **Apply** button sends it; while the window is open the button counts down with the number the server reports. `0` disables the rate limit, never the out-of-combat rule. Needs `sql/companion-role-lock.sql`. |
 | `AutoProduce` / `AutoTrade` / `MailHome` | `1` / `1` / `1` | Background crafting, guarded town trades, and curated mail are separate switches. `AutoTrade=0` leaves manual offers available on a patched build. |
@@ -169,6 +180,7 @@ In `playerbots.conf`, set `AiPlayerbot.SyncQuestWithPlayer = 0` so Playerbots do
 
 - Start with the [custody migration and retirement guide](docs/companion-custody.md) and [acceptance checklist](docs/companion-audit-acceptance.md). Record your current revisions, binary, config and addon versions. Rehearse the characters restore and startup on an isolated copy before touching production.
 - Stop all world processes and confirm saves have drained before schema or custody changes. Preserve existing bindings and progress, review conflicting historical rows offline, and deploy both guarded allocators together if you use the legacy module. Never turn old release rows into free stock or rerun a destructive compatibility migration.
+- For CompanionSync 2.11.0, apply [`sql/companion-quest-hunt.sql`](sql/companion-quest-hunt.sql) once while worldserver is stopped, merge `QuestHunt`, `QuestHuntRadius` and `ChainLookahead` into your config, and install the matching server build and addon. Existing companions start on **Hunt: Default** (off unless `QuestHunt = 1`) and the realm reach. Skip the migration and the realm default still applies: both hunt buttons show **Unavailable**, because there is nowhere to store a per-companion answer.
 - For the CompanionSync 2.9.0 combat controls, back up the characters database and apply [`sql/companion-combat-tactics.sql`](sql/companion-combat-tactics.sql) once while worldserver is stopped. Merge the new module config keys without overwriting existing values. Install the matching server build and addon, then `/reload` in WoW. Existing companions start on **Default** for all three choices.
 - Keep the previous compatible binary and a verified backup together. Do not start older, custody-unaware allocators against the migrated database. A pre-upgrade restore discards later progress; plan for that before cutover. Do not use `sql/companion-retirement-maintenance.sql` as a routine install step; it is an optional offline tool with the prerequisites in the custody guide.
 
@@ -199,6 +211,7 @@ Player commands run in game, not from the server console. Use the addon for the 
 | Sync and inspect | `.companionsync`, `.companionsync status`, `.companionsync quests`, `.companionsync list`, `.companionsync inspect [name]` |
 | Direct behaviour | `.companionsync role <name> auto\|tank\|healer\|dps\|support` (the panel stages a role and an Apply button sends it; the server waits until the companion is online, neither character is in combat or trading, and `RoleChangeCooldown` has elapsed), `.companionsync engage <name> auto\|mine\|joined\|never`, `.companionsync quiet <name> on\|off`, `.companionsync formation [name] auto\|close\|tight\|loose\|spread\|lead\|off` |
 | Combat tactics | `.companionsync tactics <name> tank\|flank default\|off\|on` or `.companionsync tactics <name> gap default\|off\|safe`. These are the per-companion choices shown below **Engage** in CompanionSync. |
+| Quest hunting | `.companionsync hunt <name> default\|off\|on` and `.companionsync hunt reach <name> 0\|15\|25\|30\|40\|50`: the **Hunt** and **Reach** buttons on the card. `default` inherits the realm setting, `0` inherits its reach, and bare `.companionsync hunt` re-sends the card's values. |
 | Manage companions | `.companionsync pool`, `.companionsync create <race> <class> <name>`, `.companionsync summon <name>`, `.companionsync dismiss <name>`, `.companionsync release <name>` |
 | Change tracking without transferring ownership | `.companionsync unbind <name>`, `.companionsync bind <bot>` |
 | Progression and recovery | `.companionsync level`, `.companionsync learn [name]`, `.companionsync professions [name]`, `.companionsync revive <name>`, `.companionsync catchup` |
@@ -218,7 +231,7 @@ python -B addon/CompanionSync/test_parse.py
 python -B tests/lua_sandbox.py
 ```
 
-Some integration cases skip unless their dependencies or disposable fixtures are available. These checks do not replace a build against your core or a gameplay test. `tests/worldport-probe/run.bat` (needs MSVC) compiles a standalone replay of the teleport-follow logic - nine scenarios, all must print PASS - and the suite fails if its source slices drift. When MSBuild reports `MSB6003` for `rc.exe` during the build, run `python scripts/fix-resource-includes.py` and rebuild. Use the [acceptance checklist](docs/companion-audit-acceptance.md) for staging and the [custody guide](docs/companion-custody.md#local-verification) for isolated SQL checks. Behaviour is documented apart from installation: [roles](docs/companion-roles.md) maps each role to the Playerbots strategies it turns on, [distance](docs/companion-formation.md) covers formations, the interaction and idle clamps and the leash, [the strategy map](docs/companion-strategy-map.md) lists every strategy the module may touch, [the distance review](docs/companion-distance-review.md) records why the module stopped moving companions itself. The addon guides describe the roster, supply and pin messages separately from companion whispers. Older realm-specific notes are in [the historical test plan](docs/companion-test-plan.md), [lifecycle report](docs/companion-lifecycle-report.md), and [state of play](docs/state-of-play.md); use the current acceptance checklist rather than treating those notes as installation steps.
+Some integration cases skip unless their dependencies or disposable fixtures are available. These checks do not replace a build against your core or a gameplay test. `tests/worldport-probe/run.bat` (needs MSVC) compiles a standalone replay of the teleport-follow logic - nine scenarios, all must print PASS - and the suite fails if its source slices drift. When MSBuild reports `MSB6003` for `rc.exe` during the build, run `python scripts/fix-resource-includes.py` and rebuild. Use the [acceptance checklist](docs/companion-audit-acceptance.md) for staging and the [custody guide](docs/companion-custody.md#local-verification) for isolated SQL checks. Behaviour is documented apart from installation: [roles](docs/companion-roles.md) maps each role to the Playerbots strategies it turns on, [distance](docs/companion-formation.md) covers formations, the interaction and idle clamps and the leash, [the strategy map](docs/companion-strategy-map.md) lists every strategy the module may touch, [the distance review](docs/companion-distance-review.md) records why the module stopped moving companions itself, and [quest hunt](docs/companion-quest-hunt.md) covers the one fight a companion may start on its own. The addon guides describe the roster, supply and pin messages separately from companion whispers. Older realm-specific notes are in [the historical test plan](docs/companion-test-plan.md), [lifecycle report](docs/companion-lifecycle-report.md), and [state of play](docs/state-of-play.md); use the current acceptance checklist rather than treating those notes as installation steps.
 
 ## Licence
 

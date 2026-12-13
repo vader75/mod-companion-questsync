@@ -13,7 +13,7 @@ local panelTone, buttonIdle, buttonHover
 
 local WIDTH = 680
 local PAD = 16
-local CARD_HEIGHT = 278
+local CARD_HEIGHT = 310
 local ROSTER_HEIGHT = 32
 local HEADER_HEIGHT = 78         -- Add companion plus one control row, clear of the divider
 local FOOTER_HEIGHT = 90          -- buttons, roster hint, notices and delivery result
@@ -131,6 +131,35 @@ local function CycleCombatTactic(card, key)
     local nextValue = (tactics[key] + 1) % 3
     local choice = nextValue == 0 and "default" or (nextValue == 1 and "off" or (key == "gap" and "safe" or "on"))
     G.Run(".companionsync tactics " .. name .. " " .. key .. " " .. choice)
+end
+
+-- The hunt reach steps through these and back to the realm's own number. They are the
+-- server's own ladder (10-60 yards); 30 is the shipped default, which is why it is listed.
+local HUNT_REACHES = { 15, 25, 30, 40, 50 }
+
+local function CycleHunt(card)
+    local name = card.companion and card.companion.name
+    local hunt = name and G.QuestHunt and G.QuestHunt[name]
+    if not hunt then return end
+    local nextMode = (hunt.mode + 1) % 3
+    local choice = nextMode == 0 and "default" or (nextMode == 1 and "off" or "on")
+    G.Run(".companionsync hunt " .. name .. " " .. choice)
+end
+
+local function CycleHuntReach(card)
+    local name = card.companion and card.companion.name
+    local hunt = name and G.QuestHunt and G.QuestHunt[name]
+    if not hunt then return end
+    -- 0 means the realm's reach; anything else is the next rung up from what is stored.
+    local nextReach = 0
+    local stored = hunt.stored or 0
+    for _, rung in ipairs(HUNT_REACHES) do
+        if rung > stored then
+            nextReach = rung
+            break
+        end
+    end
+    G.Run(".companionsync hunt reach " .. name .. " " .. nextReach)
 end
 
 local function EnableButton(button, enabled)
@@ -572,6 +601,16 @@ local function CreateCard()
         "Skip circling behind a target outdoors if a nearby idle enemy might join the fight. Default uses the realm setting.", false)
     card.guardFlanksButton:SetPoint("TOPLEFT", 354, -162)
 
+    -- Hunt is the one control that lets a companion start a fight the player did not: only a
+    -- creature its quest log still needs, only with the group, only outdoors and out of combat.
+    -- The reach sits beside it because "on" without a distance is a companion that wanders.
+    card.huntButton = Button(card, "Hunt: Default", 150, function() CycleHunt(card) end,
+        "Let this companion start a fight its quest log needs - a required kill, or a creature carrying a quest item it still lacks. Default uses the realm setting.", false)
+    card.huntButton:SetPoint("TOPLEFT", 16, -194)
+    card.huntReachButton = Button(card, "Reach: 30", 118, function() CycleHuntReach(card) end,
+        "How far a hunt may reach, in yards. 'Realm' uses the server's setting; either way the companion stays near you.", false)
+    card.huntReachButton:SetPoint("TOPLEFT", 172, -194)
+
     card.collectButton = Button(card, "Collect delivery", 112, function()
         local companion = card.companion
         if CanSupply(companion) then G.CollectDelivery(companion.name) end
@@ -589,21 +628,21 @@ local function CreateCard()
             RefreshSupply()
         end
     end, "See this companion's spare items and supported recipes.")
-    card.supplyPicker:SetPoint("TOPLEFT", 16, -194)
+    card.supplyPicker:SetPoint("TOPLEFT", 16, -226)
     card.supplyPicker:GetFontString():SetWidth(284)
     card.supplyPicker:GetFontString():SetHeight(14)
     card.supplyAction = Button(card, "Take / Craft", 118, function()
         if not (G.supply and CanSupply(card.companion) and G.supply.name == card.companion.name) then return end
         G.RequestSupplyItem(supplyChoice)
     end, "Ask for the selected item. Crafting uses carried materials and makes one batch. You accept the trade.", true)
-    card.supplyAction:SetPoint("TOPLEFT", 322, -194)
+    card.supplyAction:SetPoint("TOPLEFT", 322, -226)
     card.supplyRefresh = Button(card, "Refresh supplies", 126, function()
         if not (G.supply and CanSupply(card.companion) and G.supply.name == card.companion.name) then return end
         supplyOpen, supplyOffset = false, 0
         G.RequestSupplyCatalog()
     end, "Check this companion's current supplies and crafting availability.")
-    card.supplyRefresh:SetPoint("TOPLEFT", 446, -194)
-    card.supplyStatus = Label(card, "", 16, -221, WIDTH - 4 * PAD)
+    card.supplyRefresh:SetPoint("TOPLEFT", 446, -226)
+    card.supplyStatus = Label(card, "", 16, -253, WIDTH - 4 * PAD)
     card.supplyStatus:SetHeight(22)
 
     -- Release and untrack used to hide behind a "..." dropdown. A control the player has to
@@ -1072,6 +1111,24 @@ function G.Refresh()
             showTactic(card.tankFirstButton, "Tank First", "tank")
             showTactic(card.gapClosersButton, "Gap Closers", "gap")
             showTactic(card.guardFlanksButton, "Guard Flanks", "flank")
+
+            -- The hunt switch is server-confirmed like the tactics above: the labels come from
+            -- the last "Hunt" line, never from what was clicked.
+            local hunt = G.QuestHunt and G.QuestHunt[companion.name]
+            if card.huntButton then
+                local mode = hunt and hunt.mode
+                local huntLabel = not hunt and "Unavailable"
+                    or mode == 1 and "Off" or mode == 2 and "On" or "Default"
+                card.huntButton:SetText("Hunt: " .. huntLabel)
+                local tint = card.huntButton:GetFontString()
+                if mode == 2 then tint:SetTextColor(1.0, 0.82, 0.30)
+                elseif mode == 1 then tint:SetTextColor(0.62, 0.62, 0.66)
+                else tint:SetTextColor(0.72, 0.82, 1.0) end
+                EnableButton(card.huntButton, hunt ~= nil and not stale and not state.releasing)
+
+                card.huntReachButton:SetText("Reach: " .. (hunt and hunt.reach or 0))
+                EnableButton(card.huntReachButton, hunt ~= nil and not stale and not state.releasing)
+            end
 
             if card.roleButton and UpdateRoleRow then
                 -- a pending choice that the server has already stored is no longer pending

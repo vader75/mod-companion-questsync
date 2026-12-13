@@ -139,6 +139,21 @@ def main() -> int:
             assert(G_SHARED.CombatTactics.Bryn == nil and G_SHARED.CombatTactics.Angren.tank == 0)
         ''')
         print("PASS  server-confirmed combat tactics payloads applied")
+        # The hunt line carries the mode, the reach that applies and the stored value, so a
+        # card can say "Default" and "Realm" instead of inventing numbers it did not receive.
+        lua.execute("""
+            local event = CORE_SYSTEM_EVENT
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt Angren=2,25,25|Bryn=0,30,0")
+            local hunt = G_SHARED.QuestHunt
+            assert(hunt.Angren.mode == 2 and hunt.Angren.reach == 25 and hunt.Angren.stored == 25)
+            assert(hunt.Bryn.mode == 0 and hunt.Bryn.reach == 30 and hunt.Bryn.stored == 0)
+            assert(G_SHARED.QuestHuntAvailable == true)
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt none")
+            assert(next(G_SHARED.QuestHunt) == nil)
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt unavailable")
+            assert(next(G_SHARED.QuestHunt) == nil and G_SHARED.QuestHuntAvailable == false)
+        """)
+        print("PASS  quest hunt payloads applied, unavailable is not a list")
         return 0
     print("FAIL  the addon loads but does not finish registering")
     return 1

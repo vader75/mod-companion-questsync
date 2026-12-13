@@ -75,6 +75,7 @@ extern DBCStorage<AreaTableEntry> sAreaTableStore;
 #include "PlayerbotAI.h"     // sell vendor trash through the bot's own AI
 #include "AiFactory.h"       // which talent tree a companion is actually in
 #include "AttackAction.h"
+#include "AiObjectContext.h"  // the AI's own "current target", set before asking it to attack
 #include "Engine.h"
 #include "LootObjectStack.h" // strip gathering nodes from a bot's loot stack
 #include "ReachTargetActions.h"
@@ -112,6 +113,7 @@ static bool IsBotSession(WorldSession* session)
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <cstdlib>
 #include <deque>
 #include <future>
 #include <memory>
@@ -168,6 +170,9 @@ namespace
         float tankFirstDistance = 10.0f;
         // After a hand-in, name the next quest in the chain the companion just closed.
         bool chainLookahead    = true;
+        // Quest hunt: a companion may start a fight the quest log still needs, on its own.
+        bool questHunt         = false;
+        float questHuntRadius  = 30.0f;     // yards it may reach for such a creature (10-60)
         uint32 roleChangeCooldown = 60;     // seconds between role changes for one companion (0 = off)
         uint32 specFollowRole = 2;          // 0 off, 1 log the decision, 2 restore or build talents
         uint32 specMinLevel = 10;           // the first level with native talent points
@@ -192,6 +197,11 @@ namespace
     };
 
     SyncSettings g_cfg;
+
+    /// Quest hunt reach, in yards: close enough to stay with the group, wide enough to
+    /// be worth a walk. Mirrored in sql/companion-quest-hunt.sql and the addon's stepper.
+    constexpr uint32 kQuestHuntRadiusMin = 10;
+    constexpr uint32 kQuestHuntRadiusMax = 60;
 
     // owner guid -> bot guid, refreshed on demand (a binding changes only when
     // the player runs .companion create/forget, which is rare).
@@ -824,6 +834,9 @@ namespace
         g_cfg.tankFirst = sConfigMgr->GetOption<bool>("CompanionQuestSync.TankFirst", false);
         g_cfg.tankFirstDistance = std::clamp(sConfigMgr->GetOption<float>("CompanionQuestSync.TankFirstDistance", 10.0f), 5.0f, 20.0f);
         g_cfg.chainLookahead = sConfigMgr->GetOption<bool>("CompanionQuestSync.ChainLookahead", true);
+        g_cfg.questHunt = sConfigMgr->GetOption<bool>("CompanionQuestSync.QuestHunt", false);
+        g_cfg.questHuntRadius = std::clamp(sConfigMgr->GetOption<float>("CompanionQuestSync.QuestHuntRadius", 30.0f),
+                                           float(kQuestHuntRadiusMin), float(kQuestHuntRadiusMax));
         g_cfg.roleChangeCooldown = sConfigMgr->GetOption<uint32>("CompanionQuestSync.RoleChangeCooldown", 60);
         g_cfg.specFollowRole = sConfigMgr->GetOption<uint32>("CompanionQuestSync.SpecFollowRole", 2);
         g_cfg.specMinLevel = sConfigMgr->GetOption<uint32>("CompanionQuestSync.SpecMinLevel", 10);
@@ -992,12 +1005,15 @@ namespace
         }
     }
 
+    void PurgeHuntState(uint32 botGuid);   // src/QuestHunt.inc
+
     void PurgeCompanionState(uint32 botGuid)
     {
         g_passMemo.erase(botGuid);
         g_lastGatherZone.erase(botGuid);
         g_groundStall.erase(botGuid);
         g_gatherPending.erase(botGuid);
+        PurgeHuntState(botGuid);          // the hunt's lease and "already said" stamps
 
         // guids are pooled: a stale ready-timer would hand the next body's quest in early
         for (auto itr = g_readyAt.begin(); itr != g_readyAt.end();)
@@ -1469,6 +1485,9 @@ namespace
     void ReconcileRoleSpells(Player* bot, std::string const& role);
     bool HasActiveGapCloserOverride(Player* bot);
     void SendCombatTactics(Player* owner, uint32 ownerGuid);
+    void SendQuestHunt(Player* owner, uint32 ownerGuid);
+    // a live hunt is a fight the engagement policy must not smother with passive
+    bool HuntHoldsEngage(Player* bot);
     bool ProcessPendingRoleSwitch(Player* owner, Player* bot, uint32 botGuid);
     // defined with the gear code below
     uint32 RefreshLevelGear(Player* owner, Player* bot, bool specChanged = false);
@@ -2157,7 +2176,11 @@ namespace
         //
         // So passive means "you are not fighting, so neither am I". The moment the owner is in
         // combat it comes off, and "mine" re-points the bot at the owner's target every tick.
-        bool const wantPassive = policy == "never" || (!ownerFighting && policy != "auto");
+        //
+        // A live quest hunt is the third case: the companion is fighting something the quest
+        // log needs, so the stance that says "you are not fighting" would cancel it a tick
+        // after it started. The lease is what keeps this branch honest - it expires on its own.
+        bool const wantPassive = policy == "never" || (!ownerFighting && policy != "auto" && !HuntHoldsEngage(bot));
 
         bool const passive = ai->HasStrategy("passive", BOT_STATE_COMBAT);
         if (wantPassive != passive)
@@ -2342,6 +2365,7 @@ namespace
         if (std::string const specs = SpecLine(ownerGuid); !specs.empty())
             SendProtocolLine(target, "Specs " + specs);
         SendCombatTactics(target, ownerGuid);
+        SendQuestHunt(target, ownerGuid);
     }
 
     /// Re-assert every owned companion's role, throttled.
@@ -10390,6 +10414,7 @@ namespace
     }
 
 #include "CombatTactics.inc"
+#include "QuestHunt.inc"
 
 class CompanionQuestSyncWorldScript : public WorldScript
 {
@@ -10404,6 +10429,7 @@ public:
     void OnAfterConfigLoad(bool reload) override
     {
         g_tacticsColumn = 0;
+        g_huntColumn = 0;
 #ifdef MOD_PLAYERBOTS_INITIALIZATION_POLICY_V1
         if (g_nativeInitializationVetoRegistered)
             ProbeNativeCustodySchema();
@@ -10486,6 +10512,7 @@ public:
                 ApplyFormation(player);   // spacing only; combat hands movement back
                 ReconcileRoles(player);
                 ReconcileEngagement(player);
+                RunQuestHunt(player);     // a fight the quest log still needs, with the owner
 
                 std::vector<uint32> bots;
                 if (!FindCompanions(player->GetGUID().GetCounter(), bots))
@@ -11289,9 +11316,10 @@ public:
 
             Player* bot = FindCompanionPlayer(botGuid);
             std::string const name = bot ? bot->GetName() : std::string("(not summoned)");
-            handler->PSendSysMessage("|cffffd200{}|r  role |cffffffff{}|r  engage |cffffffff{}|r  quiet {}",
+            handler->PSendSysMessage("|cffffd200{}|r  role |cffffffff{}|r  engage |cffffffff{}|r  quiet {}  hunt {}",
                                      name, CompanionRole(botGuid), CompanionEngage(botGuid),
-                                     CompanionQuiet(botGuid) ? "|cffffffffon|r" : "off");
+                                     CompanionQuiet(botGuid) ? "|cffffffffon|r" : "off",
+                                     HuntSummary(ownerGuid, botGuid));
 
             // Distance is the one setting with no other visible record: a bad role shows up in
             // the strategies below, a bad formation only shows up as companions standing in the
@@ -11507,6 +11535,87 @@ public:
         return true;
     }
 
+    /// .companionsync hunt <companion> default|off|on
+    /// .companionsync hunt reach <companion> 0|<yards>
+    ///
+    /// One switch and one number, both stored per companion. "default" is the realm's own
+    /// answer from the config, which is why the card can show a state nobody clicked.
+    static bool HandleHuntCommand(ChatHandler* handler, char const* args)
+    {
+        CommandReplyScope replies(handler);
+        Player* owner = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+        if (!owner)
+            return false;
+
+        auto const parts = SplitArgs(args, 3);
+        uint32 const ownerGuid = owner->GetGUID().GetCounter();
+
+        if (parts.empty())
+        {
+            SendQuestHunt(owner, ownerGuid);
+            return true;
+        }
+
+        bool const wantsReach = parts.size() >= 2 && parts[0] == "reach";
+        size_t const nameAt = wantsReach ? 1 : 0;
+        size_t const valueAt = wantsReach ? 2 : 1;
+
+        if (parts.size() <= valueAt || parts[nameAt].empty() || parts[valueAt].empty())
+        {
+            handler->PSendSysMessage("Use hunt <companion> default|off|on, or hunt reach <companion> 0|"
+                                     "{}-{} (0 = the realm reach).", kQuestHuntRadiusMin, kQuestHuntRadiusMax);
+            return true;
+        }
+
+        uint32 const guid = ResolveOwnedCompanion(ownerGuid, parts[nameAt]);
+        if (!guid)
+        {
+            handler->PSendSysMessage("|cffff8000hunt|r: you have no companion called '{}'.", parts[nameAt]);
+            return true;
+        }
+
+        std::string const& value = parts[valueAt];
+
+        if (!wantsReach)
+        {
+            if (value != "default" && value != "off" && value != "on")
+            {
+                handler->PSendSysMessage("|cffff8000hunt|r: use default, off or on.");
+                return true;
+            }
+
+            auto const choice = value == "default" ? HuntChoice::Default
+                              : value == "off"     ? HuntChoice::Off
+                                                   : HuntChoice::On;
+            if (!g_cfg.enable || !SetCompanionHunt(ownerGuid, guid, choice))
+            {
+                handler->PSendSysMessage("Hunt not saved. Check the companion and the quest hunt migration.");
+                return true;
+            }
+
+            SendQuestHunt(owner, ownerGuid);
+            return true;
+        }
+
+        char* end = nullptr;
+        unsigned long const yards = std::strtoul(value.c_str(), &end, 10);
+        if (!end || *end || (yards && (yards < kQuestHuntRadiusMin || yards > kQuestHuntRadiusMax)))
+        {
+            handler->PSendSysMessage("|cffff8000hunt|r: reach is 0 (the realm reach) or {} to {} yards.",
+                                     kQuestHuntRadiusMin, kQuestHuntRadiusMax);
+            return true;
+        }
+
+        if (!g_cfg.enable || !SetCompanionHuntRadius(ownerGuid, guid, uint32(yards)))
+        {
+            handler->PSendSysMessage("Hunt reach not saved. Check the companion and the quest hunt migration.");
+            return true;
+        }
+
+        SendQuestHunt(owner, ownerGuid);
+        return true;
+    }
+
     /// .companionsync formation [off|tight|loose|spread]
     ///
     /// Per owner per session: the preset is spacing behind *you*, so it is not a property
@@ -11619,6 +11728,7 @@ public:
             { "role",      HandleRoleCommand,      SEC_PLAYER, Console::No },
             { "engage",    HandleEngageCommand,    SEC_PLAYER, Console::No },
             { "tactics",   HandleTacticsCommand,   SEC_PLAYER, Console::No },
+            { "hunt",      HandleHuntCommand,      SEC_PLAYER, Console::No },
             { "quiet",     HandleQuietCommand,     SEC_PLAYER, Console::No },
             { "inspect",   HandleInspectCommand,   SEC_PLAYER, Console::No },
             { "pins",    HandlePinsCommand,   SEC_PLAYER, Console::No },
