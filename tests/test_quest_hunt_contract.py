@@ -69,6 +69,14 @@ class QuestHuntGates(unittest.TestCase):
         self.assertIn("!bot->IsInCombat()", body)
         self.assertIn("lease->second = static_cast<uint32>(time(nullptr)) + 20;", body)
 
+    def test_a_civilian_flag_only_vetoes_what_no_quest_asks_for(self):
+        # The Scavengers that drop Scavenger Paws are hostile beasts carrying
+        # CREATURE_FLAG_EXTRA_CIVILIAN, so refusing civilians outright refused the prey the
+        # player was standing next to.
+        body = HUNT.split("bool HuntTargetUsable(", 1)[1].split("/// Why this creature matters", 1)[0]
+        self.assertIn("if (mob->IsCivilian() && !HuntAnswers(need, bot, owner, mob->GetEntry()))", body)
+        self.assertNotIn("|| mob->IsCivilian()", body)
+
     def test_it_says_which_quest_and_how_many_more(self):
         reason = HUNT.split("std::string HuntReasonFor(Player* who, Creature* mob, char const* line)", 1)[1]
         reason = reason.split("/// One companion, one hunt", 1)[0]

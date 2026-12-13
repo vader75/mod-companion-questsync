@@ -346,7 +346,14 @@ namespace
             return false;
         if (!(mob->GetPhaseMask() & bot->GetPhaseMask()))
             return false;
-        if (!bot->IsValidAttackTarget(mob) || mob->IsCivilian())
+        if (!bot->IsValidAttackTarget(mob))
+            return false;
+
+        // A civilian is not prey - except that the flag is also set on plainly hostile beasts.
+        // The Scavengers that drop Scavenger Paws are type-1 beasts on a hostile faction with
+        // flags_extra 2 (CREATURE_FLAG_EXTRA_CIVILIAN), so this one line refused the exact mobs
+        // a companion was standing next to. The flag now only vetoes a body no quest asks for.
+        if (mob->IsCivilian() && !HuntAnswers(need, bot, owner, mob->GetEntry()))
             return false;
 
         CreatureTemplate const* proto = mob->GetCreatureTemplate();

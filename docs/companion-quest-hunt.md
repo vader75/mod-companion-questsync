@@ -116,6 +116,11 @@ a player can still need six Scavenger Paws for "The Damned" long after the compa
 is complete, and a companion's own copy can still be short after the player has finished and
 handed in. Whichever log is short, the body in front of it is prey.
 
+A body the quest asks for is prey **even when the creature is flagged civilian**. That flag is
+also set on plainly hostile beasts - the Young and Ragged Scavengers that drop Scavenger Paws are
+type-1 beasts on faction 32 with `flags_extra = 2` - so an unconditional civilian veto refused the
+exact mobs a companion was standing next to. The flag now only vetoes a body no log is asking for.
+
 A quest item also reaches a player through the **loot table**, not only the creature's quest-item
 list: `creature_questitem` is empty for the Scavengers that carry Scavenger Paws. Asking that list
 alone is why a companion stood next to the very mobs the player needed and did nothing. The hunt
