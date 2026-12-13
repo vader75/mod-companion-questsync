@@ -145,6 +145,8 @@ namespace
         bool pinSync            = true;
         uint32 pinSyncSeconds   = 600;   // re-send the pin line at least this often
         uint8 poolAccountType = 2;         // playerbots account type that marks an AddClass body
+        bool poolAutoStock     = false;    // reserve eligible AddClass bodies as free stock
+                                           // itself, instead of waiting for an operator
         bool extraArmourSlots = true;      // fill head/shoulder/waist/wrist/hand/back from item_template
         bool dropFailedBotQuests = false; // a FAILED copy the owner never failed  // keep the addon map reconciled with the companion
         bool announce           = true;
@@ -880,6 +882,8 @@ namespace
             sConfigMgr->GetOption<bool>("CompanionQuestSync.ExtraArmourSlots", true);
         g_cfg.poolAccountType =
             sConfigMgr->GetOption<uint8>("CompanionQuestSync.PoolAccountType", 2);
+        g_cfg.poolAutoStock =
+            sConfigMgr->GetOption<bool>("CompanionQuestSync.PoolAutoStock", false);
 
         if (g_cfg.intervalSeconds < 5)
             g_cfg.intervalSeconds = 5;
@@ -9437,6 +9441,9 @@ namespace
         if (!owner || !owner->GetSession() || !g_cfg.allowCreate)
             return;
 
+        // A pool that emptied as companions were claimed refills on the next card.
+        StockPool(false);
+
         uint32 const ownerGuid = owner->GetGUID().GetCounter();
         std::string const payload = BuildPoolStockLine();
 
@@ -9495,7 +9502,9 @@ namespace
             return false;
         }
         std::string const accounts = AddClassAccountCsv();
-        uint32 const candidate = PickPoolBody(race, clazz);
+        uint32 candidate = PickPoolBody(race, clazz);
+        if (!candidate && StockPool(true))
+            candidate = PickPoolBody(race, clazz);
         if (accounts.empty() || !candidate)
         {
             error = "there is no verified free body for that race and class";
@@ -10415,6 +10424,7 @@ namespace
 
 #include "CombatTactics.inc"
 #include "QuestHunt.inc"
+#include "PoolStock.inc"
 
 class CompanionQuestSyncWorldScript : public WorldScript
 {
@@ -10712,6 +10722,11 @@ private:
             ProbeBindingTable();
             EnsurePoolLedger();
         }
+
+        // A realm that was just provisioned has bodies but no reservations, so the pool
+        // card reads empty and every claim is refused. Reserve eligible ones here, before
+        // anybody can ask - and only when the realm asked for that (PoolAutoStock).
+        StockPool(true);
 
         if (!g_tableReady)
         {
@@ -11959,6 +11974,7 @@ public:
         if (!player)
             return false;
 
+        StockPool(true);
         SendPoolStock(player, true);
 
         std::string const line = BuildPoolStockLine();

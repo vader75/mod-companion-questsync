@@ -88,6 +88,17 @@
 #        pool. Change it only if the server reorganises those accounts.
 #        Default: 2
 #
+#    CompanionQuestSync.PoolAutoStock
+#        Reserve eligible AddClass bodies as free stock automatically. A body is
+#        eligible only when it is level one, not a Death Knight, offline, not in
+#        a login prompt, and carries no custody row in any state, no binding, no
+#        guild and no group; it is also skipped when the legacy allocator's
+#        tables, the AuctionHouseBot account or the AuctionHouseBot guid list it.
+#        Rows written this way say so in cq_companion_custody.reviewed_by, so
+#        automatic stock stays distinguishable from stock an operator checked.
+#        Turn it off on a shared realm where stock is reviewed by hand.
+#        Default: 0
+#
 #    Legacy and historical compatibility bindings always reserve their bodies.
 #    The old RespectLegacyBindings setting is no longer used.
 #
@@ -254,6 +265,7 @@ CompanionQuestSync.BindingTable = "cq_bindings"
 CompanionQuestSync.PoolTable = "cq_pool"
 CompanionQuestSync.ExtraArmourSlots = 1
 CompanionQuestSync.PoolAccountType = 2
+CompanionQuestSync.PoolAutoStock = 0
 #
 #    NotifySkippedQuests
 #        How a refused quest reaches the player: 0 silently, 1 only the
