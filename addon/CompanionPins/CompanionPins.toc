@@ -2,7 +2,7 @@
 ## Title: Companion Pins
 ## Notes: Companion quest map pins: gold ? ready to hand in, muted ? see hand-in details, green ! work left. Hover for each companion's state and next step.
 ## Notes-de-DE: Zeichnet Kartenmarkierungen fuer die Quest-Abgabe des Begleiters.
-## Author: Hermes (for WOW Legends)
+## Author: Hermes
 ## Version: 1.2.3
 ## SavedVariables: CompanionPinsDB
 ## X-Category: Map
