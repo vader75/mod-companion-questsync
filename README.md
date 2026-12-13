@@ -1,8 +1,12 @@
 # Companion Quest Sync for AzerothCore
 
-Play with up to four persistent Playerbots companions. QuestSync helps them pick up eligible quests, keep pace with your level, and turn in their own completed quests. **CompanionSync** is the in-game control panel; **CompanionPins** adds their quest markers to the world map.
+A general-purpose companion and quest-sync module for any **AzerothCore 3.3.5a** realm running **[mod-playerbots](https://github.com/mod-playerbots/mod-playerbots)**. It binds up to four persistent Playerbots companions per player and keeps them questing with their owner: eligible quests are picked up, levels keep pace, and each companion turns in its own completed quests. Nothing here is realm-specific - the module, its SQL and its addons drop into any AzerothCore + mod-playerbots tree.
 
-[Play with companions](#play-with-companions) · [Install the server module](#install-the-server-module) · [Upgrade or roll back](#upgrade-or-roll-back) · [Troubleshooting](#troubleshooting) · [Command reference](#command-reference)
+**CompanionSync** is the in-game control panel; **CompanionPins** adds the companions' quest markers to the world map. Both addons are optional.
+
+**Prerequisites:** a buildable AzerothCore 3.3.5a source tree with a compatible mod-playerbots checkout, access to the **characters** database, and a 3.3.5a client. **Install in short:** clone this repository into `modules/`, apply the core and Playerbots patches you need from `patches/`, rebuild worldserver, import the `sql/*.sql` files into the characters database, copy `conf/mod_companion_questsync.conf.dist` to `configs/modules/mod_companion_questsync.conf`, and copy `addon/CompanionSync` and `addon/CompanionPins` into `Interface/AddOns/`. The sections below give each step in order.
+
+[Play with companions](#play-with-companions) · [Install the server module](#install-the-server-module) · [Configure the realm](#configure-the-realm) · [Upgrade or roll back](#upgrade-or-roll-back) · [Troubleshooting](#troubleshooting) · [Command reference](#command-reference) · [Documentation](docs/README.md)
 
 ## Play with companions
 
@@ -48,7 +52,7 @@ Keeper stock stays with the companion. The server can offer curated trades autom
 
 - A buildable AzerothCore 3.3.5a source tree with compatible [mod-playerbots](https://github.com/mod-playerbots/mod-playerbots), working realm databases, and extracted client data. Follow the Playerbots installation guide for its required AzerothCore fork and branch; do not assume stock AzerothCore is interchangeable. Test the combination on a staging realm. QuestSync is part of the worldserver build, not a plug-in for a prebuilt executable.
 - Access to the **characters** database and permission to configure and rebuild worldserver. Basic QuestSync does not require a Playerbots patch. Starter bags require the Playerbots initialization patch and characters migration below.
-- `mod-wowlegends` is **not** required. If your realm also uses its legacy companion allocator, apply the [legacy custody guard](patches/mod-wowlegends-companion-custody.patch) (verified base `523563e`), and deploy both custody-aware modules together before allowing claims. Do not leave an old allocator running against shared stock.
+- The legacy companion allocator (`mod-wowlegends`, a separate module) is **not** required. If your realm also runs it, apply the [legacy custody guard](patches/mod-wowlegends-companion-custody.patch) (verified base `523563e`), and deploy both custody-aware modules together before allowing claims. Do not leave an old allocator running against shared stock.
 
 ### Build
 
