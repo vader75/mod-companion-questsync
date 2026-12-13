@@ -4,7 +4,7 @@ What changed in the layout, and the rules that follow from it. Any session worki
 module should read this before touching files — the copies used to drift and this is how
 that was fixed.
 
-*Last updated: 29 November 2026, at `a019aef`. If you are picking this module up in a fresh
+*Last updated: 13 December 2026, at `eb5f475` (chain lookahead after a hand-in, quest hunt). If you are picking this module up in a fresh
 session, read this page, then `README.md` (install, commands, config, test commands) and
 `docs/companion-roles.md` (roles → gear/talents/strategies).*
 

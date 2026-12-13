@@ -36,6 +36,7 @@ mean "stop", never "be careful".**
 |---|---|---|---|
 | Pulling in the open world | it waits, then joins your fight | `passive` while you are idle; clears the moment you are in combat | stop it re-targeting once the fight spreads |
 | "Only my target" | it hits exactly what you hit | set `prioritized targets` to your target (`attack my target`) | prevent splash/AoE hitting a second pack |
+| "Finish your own quests" | it takes the mob its log needs, once | set the AI's `current target` and request `attack` - the same input a player gives (quest hunt) | fight anything its log does not ask for, or anything in an instance |
 | Dungeon, human tank | never taunt | `-tank` (and `-bear` for druids) | stop proximity threat from its own damage |
 | "Don't compete with me" | quieter threat | `-tank`, `-pull`, optionally `+threat` | remove threat its rotation generates |
 | Off-heals | top you up between pulls | `+heal`; `+offheal` exists for **paladin and druid only** | proper healing on a shadow priest |
