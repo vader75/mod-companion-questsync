@@ -268,6 +268,22 @@ namespace
 
     /// Where the module may start a fight on its own: with the owner, out of combat, in the
     /// open world. Every one of these is a reason not to, not a permission to.
+    /// Keep the lease alive while the companion is still fighting what it started.
+    ///
+    /// The lease is what stops ApplyEngagement from putting the passive stance back. It is
+    /// twenty seconds, and the hunt's own gates refuse to look for new prey while a fight is
+    /// running - so without this a hunt ended up passive twenty seconds in, mid-kill, and
+    /// stood there. That is the "companion will not attack" a player sees.
+    void RenewHuntLeaseWhileFighting(Player* bot)
+    {
+        if (!bot || !bot->IsInCombat())
+            return;
+
+        auto const lease = g_huntLease.find(bot->GetGUID().GetCounter());
+        if (lease != g_huntLease.end())
+            lease->second = static_cast<uint32>(time(nullptr)) + 20;
+    }
+
     bool HuntGatesOpen(Player* owner, Player* bot, float reach)
     {
         if (!owner || !bot || !owner->IsInWorld() || !bot->IsInWorld())
@@ -308,8 +324,10 @@ namespace
         if (!proto || proto->type == CREATURE_TYPE_CRITTER || proto->rank == CREATURE_ELITE_WORLDBOSS)
             return false;
 
-        // A giver is not prey - unless the quest genuinely asks for this body.
-        if (mob->IsQuestGiver() && !need.entries.count(mob->GetEntry()))
+        // A giver is not prey - unless the quest genuinely asks for this body, either by
+        // credit for the kill or by an item it drops. Testing the entry list alone skipped
+        // every giver that also carries a collection item.
+        if (mob->IsQuestGiver() && !HuntAnswers(need, mob->GetEntry()))
             return false;
 
         // Keep to what the companion can actually fight: a skull is not a quest, it is a
@@ -318,6 +336,60 @@ namespace
             return false;
 
         return mob->IsWithinDistInMap(bot, reach, true, false, false) && bot->IsWithinLOSInMap(mob);
+    }
+
+    /// Why this creature matters to this companion: the quest, and how much of it is left.
+    ///
+    /// The companion's need is its *own* log, which is what makes it speak up even when the
+    /// player has finished the same quest and collected everything - it is saying where its
+    /// own copy stands, not second-guessing the player's.
+    std::string HuntReason(Player* bot, Creature* mob)
+    {
+        uint32 const entry = mob->GetEntry();
+        std::string const name = mob->GetName();
+
+        for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+        {
+            uint32 const questId = bot->GetQuestSlotQuestId(slot);
+            if (!questId)
+                continue;
+
+            Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+            if (!quest || bot->GetQuestStatus(questId) != QUEST_STATUS_INCOMPLETE)
+                continue;
+
+            for (uint8 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+            {
+                int32 const required = quest->RequiredNpcOrGo[i];
+                uint32 const count = quest->RequiredNpcOrGoCount[i];
+                if (required <= 0 || !count || uint32(required) != entry)
+                    continue;
+
+                uint32 const have = std::min(bot->GetReqKillOrCastCurrentCount(questId, entry), count);
+                if (have >= count)
+                    continue;
+
+                return fmt::format("I still need {} more '{}' to finish '{}'", count - have, name,
+                                   quest->GetTitle());
+            }
+
+            for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+            {
+                uint32 const item = quest->RequiredItemId[i];
+                uint32 const count = quest->RequiredItemCount[i];
+                if (!item || !count || bot->GetItemCount(item) >= count)
+                    continue;
+
+                // it only counts if this creature is one that carries it
+                CreatureQuestItemList const* drops = sObjectMgr->GetCreatureQuestItemList(entry);
+                if (!drops || std::find(drops->begin(), drops->end(), item) == drops->end())
+                    continue;
+
+                return fmt::format("'{}' carries what '{}' still wants from me", name, quest->GetTitle());
+            }
+        }
+
+        return fmt::format("'{}' still owes my quest log something", name);
     }
 
     /// One companion, one hunt: pick the nearest creature its log needs and hand it to the
@@ -389,8 +461,7 @@ namespace
         if (memory == g_huntSaid.end() || now - memory->second >= 600)
         {
             g_huntSaid[key] = now;
-            SayToOwner(bot, owner, "'" + std::string(prey->GetName()) +
-                       "' is carrying what my quest asks for - I am going to take it.", 60);
+            SayToOwner(bot, owner, HuntReason(bot, prey) + " - taking that one.", 60);
         }
 
         if (g_cfg.debug >= 1)
@@ -439,6 +510,8 @@ namespace
             HuntRule const rule = rules.count(botGuid) ? rules.at(botGuid) : HuntRule{};
             if (!HuntWanted(rule))
                 continue;
+
+            RenewHuntLeaseWhileFighting(bot);
 
             float const reach = float(HuntReach(rule));
             if (!HuntGatesOpen(owner, bot, reach))

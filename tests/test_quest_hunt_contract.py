@@ -54,9 +54,34 @@ class QuestHuntGates(unittest.TestCase):
         target = HUNT.split("bool HuntTargetUsable", 1)[1].split("Creature* HuntFor", 1)[0]
         self.assertIn("CREATURE_TYPE_CRITTER", target)
         self.assertIn("CREATURE_ELITE_WORLDBOSS", target)
-        self.assertIn("mob->IsQuestGiver() && !need.entries.count(mob->GetEntry())", target)
+        # A giver that carries a wanted collection item is prey too: testing the kill-credit
+        # list alone skipped every giver whose quest asks for an item it drops.
+        self.assertIn("mob->IsQuestGiver() && !HuntAnswers(need, mob->GetEntry())", target)
         self.assertIn("mob->GetLevel() > bot->GetLevel() + 4", target)
         self.assertIn("IsWithinLOSInMap", target)
+
+    def test_a_hunt_fight_outlives_the_lease_that_started_it(self):
+        # The lease is twenty seconds and the hunt refuses to look for new prey while a fight
+        # runs, so without renewal ApplyEngagement re-installed passive mid-kill and the
+        # companion stood there: the "companion will not attack" players report.
+        self.assertIn("RenewHuntLeaseWhileFighting(bot);", HUNT)
+        body = HUNT.split("void RenewHuntLeaseWhileFighting(Player* bot)", 1)[1].split("bool HuntGatesOpen", 1)[0]
+        self.assertIn("!bot->IsInCombat()", body)
+        self.assertIn("lease->second = static_cast<uint32>(time(nullptr)) + 20;", body)
+
+    def test_it_says_which_quest_and_how_many_more(self):
+        reason = HUNT.split("std::string HuntReason(Player* bot, Creature* mob)", 1)[1].split("/// One companion, one hunt", 1)[0]
+        self.assertIn("count - have", reason)
+        self.assertIn("quest->GetTitle()", reason)
+        self.assertIn("HuntReason(bot, prey)", HUNT)
+
+    def test_the_reason_is_the_companions_own_log(self):
+        # Its own copy of the quest decides, which is why it still speaks up after the player
+        # has finished and collected everything for theirs.
+        reason = HUNT.split("std::string HuntReason(Player* bot, Creature* mob)", 1)[1].split("/// One companion, one hunt", 1)[0]
+        self.assertIn("bot->GetQuestSlotQuestId(slot)", reason)
+        self.assertIn("bot->GetReqKillOrCastCurrentCount(questId, entry)", reason)
+        self.assertNotIn("owner->", reason)
 
     def test_credit_and_drops_both_count_as_wanted(self):
         self.assertIn("GetReqKillOrCastCurrentCount", HUNT)

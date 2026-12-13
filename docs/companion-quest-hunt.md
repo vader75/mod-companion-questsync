@@ -92,15 +92,26 @@ playerbots' job, which is why this stays compatible with every role and every co
 
 One consequence is worth knowing: **Engage: mine/joined** holds a companion passive while the
 player is idle, which would cancel a hunt a tick after it started. The hunt therefore takes a
-short lease (20 seconds, renewed each time it lands a fresh target), and the engagement policy
-leaves a leased companion alone. The lease expires on its own; a released companion's lease
-and its "already said" stamps are purged with the bot guid, because guids are pooled.
+short lease (20 seconds, renewed each time it lands a fresh target **and every pass while the
+companion is still in that fight**), and the engagement policy leaves a leased companion alone.
+Without the renewal the hunt went passive twenty seconds in - mid-kill - because the hunt's own
+gates refuse to look for new prey while a fight is running, so nothing re-armed the lease. A
+released companion's lease and its "already said" stamps are purged with the bot guid, because
+guids are pooled.
+
+An explicit order from the player outranks the hunt: when `Engage: mine` pins a target, the
+lease is released so the automatic hunt cannot re-target the companion a second later.
 
 ## What the player sees
 
-One line, once per kind of prey per ten minutes, in the companion's own voice:
+One line, once per kind of prey per ten minutes, in the companion's own voice, naming the quest
+and how much of it is left:
 
-> 'Razormane Scout' is carrying what my quest asks for - I am going to take it.
+> I still need 3 more 'Razormane Scout' to finish 'Dissent Among the Ranks' - taking that one.
+
+The need is read from the **companion's own** quest log, not the player's. That is deliberate: a
+player who has already finished the quest and collected every drop still hears where the
+companion's copy stands, because the companion is working towards its own hand-in
 
 Nothing about the fight itself, no per-tick narration. `Debug 1` logs the choice, `Debug 2`
 adds the reach and target distance.
