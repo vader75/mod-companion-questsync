@@ -248,7 +248,7 @@ namespace
             for (auto const& entry : sWorldSessionMgr->GetAllSessions())
             {
                 WorldSession* session = entry.second;
-                Player* owner = session && !session->IsBot() ? session->GetPlayer() : nullptr;
+                Player* owner = session && !IsBotSession(session) ? session->GetPlayer() : nullptr;
                 if (!owner || !owner->IsInWorld() || !owner->GetGroup())
                     continue;
                 std::vector<uint32> bots;
