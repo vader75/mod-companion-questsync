@@ -51,10 +51,10 @@ index 83e5c116d..e138a2635 100644
      Player*    _trader;                                // Player who trade with m_player
  
 diff --git a/src/server/game/Handlers/TradeHandler.cpp b/src/server/game/Handlers/TradeHandler.cpp
-index 9584fb999..9c2674a82 100644
+index 9584fb999..0c6e14b02 100644
 --- a/src/server/game/Handlers/TradeHandler.cpp
 +++ b/src/server/game/Handlers/TradeHandler.cpp
-@@ -16,6 +16,7 @@
+@@ -16,12 +16,14 @@
   */
  
  #include "Chat.h"
@@ -62,7 +62,14 @@ index 9584fb999..9c2674a82 100644
  #include "Item.h"
  #include "Language.h"
  #include "Log.h"
-@@ -31,6 +32,7 @@
+ #include "ObjectAccessor.h"
+ #include "Opcodes.h"
+ #include "Player.h"
++#include "Playerbots.h"   // mod-companion-questsync: sPlayerbotsMgr
+ #include "RBAC.h"
+ #include "ScriptMgr.h"
+ #include "SocialMgr.h"
+@@ -31,6 +33,7 @@
  #include "World.h"
  #include "WorldPacket.h"
  #include "WorldSession.h"
@@ -70,19 +77,34 @@ index 9584fb999..9c2674a82 100644
  
  void WorldSession::SendTradeStatus(TradeStatusInfo const& info)
  {
-@@ -243,9 +245,51 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+@@ -234,6 +237,14 @@ static void clearAcceptTradeMode(Item * *myItems, Item * *hisItems)
+     }
+ }
+ 
++// mod-companion-questsync: upstream removed WorldSession::IsBot(). A bot is a session
++// whose player is driven by mod-playerbots, which is exactly what the manager answers.
++static bool IsBotSession(WorldSession* session)
++{
++    Player* player = session ? session->GetPlayer() : nullptr;
++    return player && sPlayerbotsMgr.GetPlayerbotAI(player) != nullptr;
++}
++
+ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+ {
+     TradeData* my_trade = _player->m_trade;
+@@ -243,8 +254,50 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
      Player* trader = my_trade->GetTrader();
  
      TradeData* his_trade = trader->m_trade;
 -    if (!his_trade)
 +    if (!his_trade || his_trade->GetTrader() != _player)
-         return;
- 
++        return;
++
 +    bool const guardedOffer = my_trade->GetOfferToken() || his_trade->GetOfferToken();
 +    // The module arms the companion's side after filling the offer. Ignore bot
 +    // accept opcodes, including delayed AI callbacks from an earlier window;
 +    // only the human's opcode can complete this trade. Leave both flags alone.
-+    if (guardedOffer && IsBot())
++    if (guardedOffer && IsBotSession(this))
 +        return;
 +
 +    // Keep the trade records on a rejected accept. Playerbots uses their
@@ -93,12 +115,12 @@ index 9584fb999..9c2674a82 100644
 +        his_trade->SetAccepted(false);
 +    };
 +
-+    if (((IsBot() || trader->GetSession()->IsBot()) &&
++    if (((IsBotSession(this) || IsBotSession(trader->GetSession())) &&
 +         (_player->IsInCombat() || trader->IsInCombat())) ||
 +        !my_trade->AcceptsOffer() || !his_trade->AcceptsOffer())
 +    {
 +        rejectAccept();
-+        return;
+         return;
 +    }
 +
 +    // Direct server-side callers can bypass the client handler's slot checks.
@@ -119,11 +141,10 @@ index 9584fb999..9c2674a82 100644
 +            }
 +        }
 +    }
-+
+ 
      Item* myItems[TRADE_SLOT_TRADED_COUNT]  = { };
      Item* hisItems[TRADE_SLOT_TRADED_COUNT] = { };
- 
-@@ -491,6 +535,35 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+@@ -491,6 +544,35 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
              }
          }
  
@@ -159,7 +180,7 @@ index 9584fb999..9c2674a82 100644
          // execute trade: 1. remove
          for (uint8 i = 0; i < TRADE_SLOT_TRADED_COUNT; ++i)
          {
-@@ -649,6 +722,17 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+@@ -649,6 +731,17 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
          delete trader->m_trade;
          trader->m_trade = nullptr;
  
@@ -177,7 +198,7 @@ index 9584fb999..9c2674a82 100644
          // We can't use single transaction with different databases.
          if (needsCrossrealmHandling)
          {
-@@ -658,7 +742,18 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+@@ -658,7 +751,18 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
  
              trans = CharacterDatabase.BeginTransaction();
              trader->SaveInventoryAndGoldToDB(trans);
@@ -197,7 +218,7 @@ index 9584fb999..9c2674a82 100644
          }
          else
          {
-@@ -666,12 +761,25 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+@@ -666,12 +770,25 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
              CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
              _player->SaveInventoryAndGoldToDB(trans);
              trader->SaveInventoryAndGoldToDB(trans);
@@ -225,7 +246,7 @@ index 9584fb999..9c2674a82 100644
      }
      else
      {
-@@ -695,6 +803,11 @@ void WorldSession::HandleBeginTradeOpcode(WorldPacket& /*recvPacket*/)
+@@ -695,6 +812,11 @@ void WorldSession::HandleBeginTradeOpcode(WorldPacket& /*recvPacket*/)
      if (!my_trade)
          return;
  
