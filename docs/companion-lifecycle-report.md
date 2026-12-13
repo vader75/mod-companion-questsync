@@ -243,4 +243,4 @@ r74 | bag recovery: a kit item that was stored instead of worn is put on |
 r75 | create/release work for an offline character; loose gear in the bags is worn |
 r76 | wear a bagged copy before making another; throttled creation; throttle purged with the companion |
 
-Staged binaries are kept in `D:\AppData\wow-legends\builds\` (e.g. `worldserver-r71-integrity.exe`).
+Staged binaries are kept in a staging directory outside the source tree (e.g. `worldserver-r71-integrity.exe`).
