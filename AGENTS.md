@@ -33,6 +33,14 @@ online (`Unknown column 'c.id1' in 'on clause'`, 18 Dec 2026, mid-session). Prob
 the pattern, `id` on current cores and `id1` on the older pooled-spawn layout - and pick the
 column from the answer. `tests/test_creature_entry_column.py` forbids the literal coming back.
 
+## Playerbots API notes
+
+Two that cost a build: `PlayerbotAI::HandleCommand` returns **void** here (call it, then report
+handled yourself - `x && ai->HandleCommand(...)` will not compile), and
+`Player::GetReqKillOrCastCurrentCount` returns **uint16** (use `std::min<uint32>`). When a build
+fails, read `logs/build-<stamp>.log` in the realm project: the pipeline prints only the project
+name, never the error.
+
 ## Build, stage, deploy
 
 Full ladder, including the `rc.exe` `MSB6003` trap and the "prove the change is in the binary"

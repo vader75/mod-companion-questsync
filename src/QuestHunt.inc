@@ -365,7 +365,8 @@ namespace
                 if (required <= 0 || !count || uint32(required) != entry)
                     continue;
 
-                uint32 const have = std::min(bot->GetReqKillOrCastCurrentCount(questId, entry), count);
+                // GetReqKillOrCastCurrentCount is uint16 in this core; ask for the wider min.
+                uint32 const have = std::min<uint32>(bot->GetReqKillOrCastCurrentCount(questId, entry), count);
                 if (have >= count)
                     continue;
 

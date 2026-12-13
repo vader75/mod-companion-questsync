@@ -25,7 +25,8 @@ class SilentFormation(unittest.TestCase):
         load = body.index("value->Load(name)")
         fallback = body.index('"formation " + name')
         self.assertLess(load, fallback, "the command must not be the main path")
-        self.assertIn("return owner && ai->HandleCommand", body)
+        # HandleCommand is void here, so the fallback reports itself as handled.
+        self.assertIn("ai->HandleCommand(CHAT_MSG_WHISPER, \"formation \" + name, owner);", body)
 
     def test_the_pass_uses_the_silent_setter(self):
         body = SOURCE.split("void ApplyFormation(Player* owner)", 1)[1].split("void StripGatheringLootFor", 1)[0]

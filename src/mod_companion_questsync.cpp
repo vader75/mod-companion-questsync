@@ -10540,7 +10540,12 @@ namespace
                 return true;
         }
 
-        return owner && ai->HandleCommand(CHAT_MSG_WHISPER, "formation " + name, owner);
+        if (!owner)
+            return false;
+
+        // HandleCommand is void in this build, and an unknown name is exactly what it reports.
+        ai->HandleCommand(CHAT_MSG_WHISPER, "formation " + name, owner);
+        return true;
     }
 
     void ApplyFormation(Player* owner)
