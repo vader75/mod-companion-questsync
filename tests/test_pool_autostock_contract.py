@@ -86,6 +86,14 @@ class PoolAutoStockHooks(unittest.TestCase):
         self.assertEqual(len(create), 3, "the picker should be asked twice at most")
         self.assertIn("StockPool(true)", create[1])
 
+    def test_the_pass_is_declared_before_the_paths_that_call_it(self):
+        # PoolStock.inc is included near the end of the helper namespace, after the pool
+        # card and the claim path, so those callers need the forward declaration first -
+        # without it MSVC reports "'StockPool': identifier not found" and nothing builds.
+        decl = SOURCE.index("uint32 StockPool(bool force);")
+        self.assertLess(decl, SOURCE.index("void SendPoolStock(Player* owner"))
+        self.assertLess(decl, SOURCE.index("bool CreateCompanion("))
+
     def test_the_pass_is_throttled_but_forceable(self):
         self.assertIn("g_stockNextTry", STOCK)
         self.assertIn("if (!force && now < g_stockNextTry)", STOCK)

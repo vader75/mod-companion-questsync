@@ -1492,6 +1492,9 @@ namespace
     void SendQuestHunt(Player* owner, uint32 ownerGuid);
     // a live hunt is a fight the engagement policy must not smother with passive
     bool HuntHoldsEngage(Player* bot);
+    // src/PoolStock.inc: reserve eligible AddClass bodies as free stock (PoolAutoStock).
+    // Declared here because the pool card and the claim path are defined above the include.
+    uint32 StockPool(bool force);
     bool ProcessPendingRoleSwitch(Player* owner, Player* bot, uint32 botGuid);
     // defined with the gear code below
     uint32 RefreshLevelGear(Player* owner, Player* bot, bool specChanged = false);
