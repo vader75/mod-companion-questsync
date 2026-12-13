@@ -56,7 +56,7 @@ class QuestHuntGates(unittest.TestCase):
         self.assertIn("CREATURE_ELITE_WORLDBOSS", target)
         # A giver that carries a wanted collection item is prey too: testing the kill-credit
         # list alone skipped every giver whose quest asks for an item it drops.
-        self.assertIn("mob->IsQuestGiver() && !HuntAnswers(need, mob->GetEntry())", target)
+        self.assertIn("mob->IsQuestGiver() && !HuntAnswers(need, bot, owner, mob->GetEntry())", target)
         self.assertIn("mob->GetLevel() > bot->GetLevel() + 4", target)
         self.assertIn("IsWithinLOSInMap", target)
 
@@ -70,18 +70,34 @@ class QuestHuntGates(unittest.TestCase):
         self.assertIn("lease->second = static_cast<uint32>(time(nullptr)) + 20;", body)
 
     def test_it_says_which_quest_and_how_many_more(self):
-        reason = HUNT.split("std::string HuntReason(Player* bot, Creature* mob)", 1)[1].split("/// One companion, one hunt", 1)[0]
+        reason = HUNT.split("std::string HuntReasonFor(Player* who, Creature* mob, char const* line)", 1)[1]
+        reason = reason.split("/// One companion, one hunt", 1)[0]
         self.assertIn("count - have", reason)
         self.assertIn("quest->GetTitle()", reason)
-        self.assertIn("HuntReason(bot, prey)", HUNT)
+        self.assertIn("HuntReason(bot, owner, prey)", HUNT)
 
-    def test_the_reason_is_the_companions_own_log(self):
-        # Its own copy of the quest decides, which is why it still speaks up after the player
-        # has finished and collected everything for theirs.
-        reason = HUNT.split("std::string HuntReason(Player* bot, Creature* mob)", 1)[1].split("/// One companion, one hunt", 1)[0]
-        self.assertIn("bot->GetQuestSlotQuestId(slot)", reason)
-        self.assertIn("bot->GetReqKillOrCastCurrentCount(questId, entry)", reason)
-        self.assertNotIn("owner->", reason)
+    def test_the_reason_names_whose_log_it_is(self):
+        # The companion speaks for itself first ("I still need"), then for the player
+        # ("for you - you still need"), because either log can be the one that is short.
+        reason = HUNT.split("std::string HuntReason(Player* bot, Player* owner, Creature* mob)", 1)[1]
+        reason = reason.split("std::string HuntReasonFor", 1)[0]
+        self.assertIn("I still need", reason)
+        self.assertIn("you still need", reason)
+        self.assertLess(reason.index("HuntReasonFor(bot"), reason.index("HuntReasonFor(owner"))
+
+    def test_both_logs_feed_the_need(self):
+        # A companion whose own copy is complete still fights for a player who is short: quest
+        # items are per player, so the union is what "help me finish this" means.
+        body = HUNT.split("HuntNeed CollectHuntNeed(Player* bot, Player* owner)", 1)[1].split("/// Does this creature", 1)[0]
+        self.assertIn("CollectHuntNeedFrom(bot, need)", body)
+        self.assertIn("CollectHuntNeedFrom(owner, need)", body)
+
+    def test_a_loot_table_drop_counts_as_carrying_it(self):
+        # creature_questitem is empty for the Scavengers that carry Scavenger Paws; asking it
+        # alone is why a companion never touched the mobs the player still needed.
+        body = HUNT.split("bool CreatureCarriesItem(uint32 entry, uint32 item, Player* who)", 1)[1].split("bool HuntAnswers", 1)[0]
+        self.assertIn("GetCreatureQuestItemList", body)
+        self.assertIn("HaveQuestLootForPlayer(proto->lootid, who)", body)
 
     def test_credit_and_drops_both_count_as_wanted(self):
         self.assertIn("GetReqKillOrCastCurrentCount", HUNT)

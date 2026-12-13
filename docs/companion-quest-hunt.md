@@ -109,9 +109,18 @@ and how much of it is left:
 
 > I still need 3 more 'Razormane Scout' to finish 'Dissent Among the Ranks' - taking that one.
 
-The need is read from the **companion's own** quest log, not the player's. That is deliberate: a
-player who has already finished the quest and collected every drop still hears where the
-companion's copy stands, because the companion is working towards its own hand-in
+The need is the **union of both logs**, and the wording says whose it is. A companion working its
+own copy says `I still need 3 more ...`; one fighting for a player who is short says
+`for you - you still need 3 more ...`. Both directions matter, because quest items are per player:
+a player can still need six Scavenger Paws for "The Damned" long after the companion's copy of it
+is complete, and a companion's own copy can still be short after the player has finished and
+handed in. Whichever log is short, the body in front of it is prey.
+
+A quest item also reaches a player through the **loot table**, not only the creature's quest-item
+list: `creature_questitem` is empty for the Scavengers that carry Scavenger Paws. Asking that list
+alone is why a companion stood next to the very mobs the player needed and did nothing. The hunt
+asks `LootTemplates_Creature.HaveQuestLootForPlayer` as well, which follows loot references and
+knows both logs.
 
 Nothing about the fight itself, no per-tick narration. `Debug 1` logs the choice, `Debug 2`
 adds the reach and target distance.

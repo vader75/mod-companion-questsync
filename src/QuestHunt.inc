@@ -198,25 +198,32 @@ namespace
         return true;
     }
 
-    /// What one companion's log still owes, in the two shapes a creature can answer.
+    /// What the pair still owes, in the two shapes a creature can answer.
+    ///
+    /// Both logs count. A companion's own copy decides when it speaks for itself, and the
+    /// player's log counts too: a companion is there to finish the quest in front of it, so a
+    /// body whose own copy is complete still fights for the player who is short. (Quest items
+    /// are per player - the owner needs six paws for "The Damned" long after the companion's
+    /// copy of it is complete.)
     struct HuntNeed
     {
         std::unordered_set<uint32> entries;   // creature entries still owed kill credit
         std::unordered_set<uint32> items;     // quest items still short
     };
 
-    HuntNeed CollectHuntNeed(Player* bot)
+    void CollectHuntNeedFrom(Player* who, HuntNeed& need)
     {
-        HuntNeed need;
+        if (!who)
+            return;
 
         for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
         {
-            uint32 const questId = bot->GetQuestSlotQuestId(slot);
+            uint32 const questId = who->GetQuestSlotQuestId(slot);
             if (!questId)
                 continue;
 
             Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-            if (!quest || bot->GetQuestStatus(questId) != QUEST_STATUS_INCOMPLETE)
+            if (!quest || who->GetQuestStatus(questId) != QUEST_STATUS_INCOMPLETE)
                 continue;
 
             for (uint8 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
@@ -226,7 +233,7 @@ namespace
                 if (entry <= 0 || !count)
                     continue;                       // game objects and casts are not a fight
 
-                if (bot->GetReqKillOrCastCurrentCount(questId, entry) < count)
+                if (who->GetReqKillOrCastCurrentCount(questId, entry) < count)
                     need.entries.insert(uint32(entry));
             }
 
@@ -237,17 +244,43 @@ namespace
                 if (!item || !count)
                     continue;
 
-                if (bot->GetItemCount(item) < count)
+                if (who->GetItemCount(item) < count)
                     need.items.insert(item);
             }
         }
+    }
 
+    HuntNeed CollectHuntNeed(Player* bot, Player* owner)
+    {
+        HuntNeed need;
+        CollectHuntNeedFrom(bot, need);
+        CollectHuntNeedFrom(owner, need);
         return need;
     }
 
-    /// Does this creature answer one of the two questions? Credit is by entry; an item is
-    /// answered by whatever the creature's own quest-item list says it can drop.
-    bool HuntAnswers(HuntNeed const& need, uint32 entry)
+    /// Does this creature carry this quest item for this player?
+    ///
+    /// The quest-item list is the short list; most quest drops live in the loot table, often
+    /// behind a reference, and `HaveQuestLootForPlayer` follows those and knows the log.
+    bool CreatureCarriesItem(uint32 entry, uint32 item, Player* who)
+    {
+        if (CreatureQuestItemList const* drops = sObjectMgr->GetCreatureQuestItemList(entry))
+            if (std::find(drops->begin(), drops->end(), item) != drops->end())
+                return true;
+
+        CreatureTemplate const* proto = sObjectMgr->GetCreatureTemplate(entry);
+        return proto && proto->lootid && who &&
+            LootTemplates_Creature.HaveQuestLootForPlayer(proto->lootid, who);
+    }
+
+    /// Does this creature answer one of the two questions?
+    ///
+    /// Credit is by entry. An item is answered by the creature's quest-item list **and** by its
+    /// loot table, because that is where most quest drops actually live - and often behind a
+    /// loot reference. `creature_questitem` is empty for the Scavengers that carry Scavenger
+    /// Paws, so asking it alone meant a companion never touched the mobs the player was short
+    /// on. `HaveQuestLootForPlayer` follows references and knows both players' logs.
+    bool HuntAnswers(HuntNeed const& need, Player* bot, Player* owner, uint32 entry)
     {
         if (need.entries.count(entry))
             return true;
@@ -255,12 +288,8 @@ namespace
         if (need.items.empty())
             return false;
 
-        CreatureQuestItemList const* drops = sObjectMgr->GetCreatureQuestItemList(entry);
-        if (!drops)
-            return false;
-
-        for (uint32 const item : *drops)
-            if (need.items.count(item))
+        for (uint32 const item : need.items)
+            if (CreatureCarriesItem(entry, item, bot) || CreatureCarriesItem(entry, item, owner))
                 return true;
 
         return false;
@@ -327,7 +356,7 @@ namespace
         // A giver is not prey - unless the quest genuinely asks for this body, either by
         // credit for the kill or by an item it drops. Testing the entry list alone skipped
         // every giver that also carries a collection item.
-        if (mob->IsQuestGiver() && !HuntAnswers(need, mob->GetEntry()))
+        if (mob->IsQuestGiver() && !HuntAnswers(need, bot, owner, mob->GetEntry()))
             return false;
 
         // Keep to what the companion can actually fight: a skull is not a quest, it is a
@@ -343,19 +372,39 @@ namespace
     /// The companion's need is its *own* log, which is what makes it speak up even when the
     /// player has finished the same quest and collected everything - it is saying where its
     /// own copy stands, not second-guessing the player's.
-    std::string HuntReason(Player* bot, Creature* mob)
+    std::string HuntReasonFor(Player* who, Creature* mob, char const* line);
+
+    std::string HuntReason(Player* bot, Player* owner, Creature* mob)
     {
+        if (std::string const mine = HuntReasonFor(bot, mob, "I still need {} more '{}' to finish '{}'");
+            !mine.empty())
+            return mine;
+
+        // The player's copy comes second: the companion says what it is doing *for them*.
+        if (std::string const yours = HuntReasonFor(owner, mob, "you still need {} more '{}' for '{}'");
+            !yours.empty())
+            return "for you - " + yours;
+
+        return fmt::format("'{}' still owes a quest log something", mob->GetName());
+    }
+
+    /// The reason in one player's own log, or empty when that log does not need this body.
+    std::string HuntReasonFor(Player* who, Creature* mob, char const* line)
+    {
+        if (!who)
+            return std::string();
+
         uint32 const entry = mob->GetEntry();
         std::string const name = mob->GetName();
 
         for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
         {
-            uint32 const questId = bot->GetQuestSlotQuestId(slot);
+            uint32 const questId = who->GetQuestSlotQuestId(slot);
             if (!questId)
                 continue;
 
             Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-            if (!quest || bot->GetQuestStatus(questId) != QUEST_STATUS_INCOMPLETE)
+            if (!quest || who->GetQuestStatus(questId) != QUEST_STATUS_INCOMPLETE)
                 continue;
 
             for (uint8 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
@@ -366,31 +415,29 @@ namespace
                     continue;
 
                 // GetReqKillOrCastCurrentCount is uint16 in this core; ask for the wider min.
-                uint32 const have = std::min<uint32>(bot->GetReqKillOrCastCurrentCount(questId, entry), count);
+                uint32 const have = std::min<uint32>(who->GetReqKillOrCastCurrentCount(questId, entry), count);
                 if (have >= count)
                     continue;
 
-                return fmt::format("I still need {} more '{}' to finish '{}'", count - have, name,
-                                   quest->GetTitle());
+                return fmt::format(fmt::runtime(line), count - have, name, quest->GetTitle());
             }
 
             for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
             {
                 uint32 const item = quest->RequiredItemId[i];
                 uint32 const count = quest->RequiredItemCount[i];
-                if (!item || !count || bot->GetItemCount(item) >= count)
+                if (!item || !count || who->GetItemCount(item) >= count)
                     continue;
 
-                // it only counts if this creature is one that carries it
-                CreatureQuestItemList const* drops = sObjectMgr->GetCreatureQuestItemList(entry);
-                if (!drops || std::find(drops->begin(), drops->end(), item) == drops->end())
+                if (!CreatureCarriesItem(entry, item, who))
                     continue;
 
-                return fmt::format("'{}' carries what '{}' still wants from me", name, quest->GetTitle());
+                return fmt::format(fmt::runtime(line), count - who->GetItemCount(item), name,
+                                   quest->GetTitle());
             }
         }
 
-        return fmt::format("'{}' still owes my quest log something", name);
+        return std::string();
     }
 
     /// One companion, one hunt: pick the nearest creature its log needs and hand it to the
@@ -403,14 +450,15 @@ namespace
         if (auto const gate = g_huntNextTry.find(botGuid); gate != g_huntNextTry.end() && now < gate->second)
             return nullptr;
 
-        HuntNeed const need = CollectHuntNeed(bot);
+        HuntNeed const need = CollectHuntNeed(bot, owner);
         if (need.entries.empty() && need.items.empty())
             return nullptr;
 
         std::vector<Creature*> candidates;
         auto worthwhile = [&](Creature* mob)
         {
-            return HuntTargetUsable(owner, bot, need, mob, reach) && HuntAnswers(need, mob->GetEntry());
+            return HuntTargetUsable(owner, bot, need, mob, reach) &&
+                HuntAnswers(need, bot, owner, mob->GetEntry());
         };
         Acore::CreatureListSearcher<decltype(worthwhile)> searcher(bot, candidates, worthwhile);
         Cell::VisitObjects(bot, searcher, reach);
@@ -462,7 +510,7 @@ namespace
         if (memory == g_huntSaid.end() || now - memory->second >= 600)
         {
             g_huntSaid[key] = now;
-            SayToOwner(bot, owner, HuntReason(bot, prey) + " - taking that one.", 60);
+            SayToOwner(bot, owner, HuntReason(bot, owner, prey) + " - taking that one.", 60);
         }
 
         if (g_cfg.debug >= 1)
