@@ -84,18 +84,29 @@ extern DBCStorage<AreaTableEntry> sAreaTableStore;
 #ifdef MOD_PLAYERBOTS
 #include "PlayerbotMgr.h"
 #include "StatsWeightCalculator.h"  // reward choice scored the way the bot's own AI would
+#include "PlayerbotsDatabase.h"   // the pool's account-type table
 #include "PlayerbotFactory.h"      // teach a hand-raised level what a trainer would
 #include "RandomPlayerbotMgr.h"    // the per-bot value store keeps the profession choice
 #if __has_include("PlayerbotInitializationPolicy.h")
 #include "PlayerbotInitializationPolicy.h"
 #endif
 #endif
+#include "QuestPackets.h"
 #include "QuestDef.h"
 #include "ScriptMgr.h"
 #include "SharedDefines.h"
 #include "SkillExtraItems.h"
 #include "WorldSession.h"
 #include "WorldSessionMgr.h"
+
+/// Upstream removed WorldSession::IsBot(). A session is driving a bot when the
+/// playerbots manager holds an AI for its player - that is the same condition the
+/// old helper tested, expressed against the current API.
+static bool IsBotSession(WorldSession* session)
+{
+    Player* player = session ? session->GetPlayer() : nullptr;
+    return player && sPlayerbotsMgr.GetPlayerbotAI(player) != nullptr;
+}
 
 #include <algorithm>
 #include <array>
@@ -204,7 +215,7 @@ namespace
         if (!bot)
             return false;
 
-        if (bot->GetSession() && !bot->GetSession()->IsBot())
+        if (bot->GetSession() && !IsBotSession(bot->GetSession()))
             return false;   // the owner asking: never a companion voice
 
         auto itr = g_multiCompanionBySpeaker.find(bot->GetGUID().GetCounter());
@@ -696,7 +707,7 @@ namespace
         for (auto const& pair : sWorldSessionMgr->GetAllSessions())
         {
             WorldSession* session = pair.second;
-            if (!session || session->IsBot())
+            if (!session || IsBotSession(session))
                 continue;
 
             Player* player = session->GetPlayer();
@@ -1734,8 +1745,8 @@ namespace
             {
                 // re-applied on every pass on purpose: it is cheap, and it survives a cooldown
                 // clear (a death, a respec, a client-side reset) without an event hook
-                if (bot->GetSpellCooldownDelay(closer.spell) < kGapCloserMuteMs / 2)
-                    bot->AddSpellCooldown(closer.spell, 0, now + kGapCloserMuteMs);
+                if (bot->GetSpellHistory()->GetRemainingCooldown(closer.spell) < kGapCloserMuteMs / 2)
+                    bot->GetSpellHistory()->AddCooldown(closer.spell, 0, Milliseconds(kGapCloserMuteMs));
 
                 if (!held)
                 {
@@ -1746,7 +1757,7 @@ namespace
             }
             else if (held)
             {
-                bot->RemoveSpellCooldown(closer.spell, true);
+                bot->GetSpellHistory()->ResetCooldown(closer.spell, true);
                 withheld.erase(std::remove(withheld.begin(), withheld.end(), closer.spell), withheld.end());
                 LOG_INFO("server.loading", "[CompanionQuestSync] {} can use {} again (role {})",
                          bot->GetName(), closer.name, role);
@@ -2230,7 +2241,7 @@ namespace
     Player* FindCompanionPlayer(uint32 botGuid)
     {
         Player* body = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(botGuid));
-        return body && body->GetSession() && body->GetSession()->IsBot() ? body : nullptr;
+        return body && body->GetSession() && IsBotSession(body->GetSession()) ? body : nullptr;
     }
 
     /// `Roles Vorrin=tank|Branros=auto` - the addon's view of what each companion is for.
@@ -2392,7 +2403,7 @@ namespace
         if (!ownerGuid)
             return nullptr;
         Player* owner = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(ownerGuid));
-        return owner && owner->GetSession() && !owner->GetSession()->IsBot() ? owner : nullptr;
+        return owner && owner->GetSession() && !IsBotSession(owner->GetSession()) ? owner : nullptr;
     }
 
     static bool CanTradeSurplusNow(Player* bot, Player* owner)
@@ -6546,7 +6557,7 @@ namespace
     bool ReserveCompanionLootSlot(Player* bot, uint32 entry)
     {
 
-        if (!g_cfg.enable || !g_cfg.sellJunk || !bot->GetSession() || !bot->GetSession()->IsBot() ||
+        if (!g_cfg.enable || !g_cfg.sellJunk || !bot->GetSession() || !IsBotSession(bot->GetSession()) ||
             bot->GetFreeInventorySpace() > CompanionBagReserve)
             return false;
 
@@ -7653,8 +7664,12 @@ namespace
     {
         if (!bot->GetSession() || slot >= MAX_QUEST_LOG_SIZE || bot->GetQuestSlotQuestId(slot) != questId)
             return false;
-        WorldPacket request(CMSG_QUESTLOG_REMOVE_QUEST);
-        request << uint8(slot);
+        // The handler takes the parsed packet now; build one so the bot abandons the
+        // quest through exactly the same path a client would.
+        WorldPacket raw(CMSG_QUESTLOG_REMOVE_QUEST);
+        raw << uint8(slot);
+        WorldPackets::Quest::QuestLogRemoveQuest request(std::move(raw));
+        request.Read();
         bot->GetSession()->HandleQuestLogRemoveQuest(request);
         return bot->FindQuestSlot(questId) >= MAX_QUEST_LOG_SIZE;
     }
@@ -7984,7 +7999,7 @@ namespace
 
             char const* why = !body                                ? "no player object for that guid"
                             : !body->IsInWorld()                   ? "logged in but not in the world"
-                            : (!body->GetSession() || !body->GetSession()->IsBot())
+                            : (!body->GetSession() || !IsBotSession(body->GetSession()))
                                                                    ? "not a bot session"
                             : "resolved but rejected";
 
@@ -9762,7 +9777,7 @@ namespace
     static bool IsControlledCompanion(Player* bot, Player* owner)
     {
 #ifdef MOD_PLAYERBOTS
-        if (!bot || !owner || bot == owner || !bot->IsInWorld() || !bot->GetSession() || !bot->GetSession()->IsBot())
+        if (!bot || !owner || bot == owner || !bot->IsInWorld() || !bot->GetSession() || !IsBotSession(bot->GetSession()))
             return false;
         // The personal manager is assigned at bot login. Group leadership and
         // the AI's current follow target do not establish control of the body.
@@ -10279,7 +10294,7 @@ public:
                 for (auto const& pair : sWorldSessionMgr->GetAllSessions())
                 {
                     WorldSession* session = pair.second;
-                    if (!session || session->IsBot())
+                    if (!session || IsBotSession(session))
                         continue;
 
                     if (Player* player = session->GetPlayer(); player && player->IsInWorld())
@@ -10313,7 +10328,7 @@ public:
             for (auto const& pair : sWorldSessionMgr->GetAllSessions())
             {
                 WorldSession* session = pair.second;
-                if (!session || session->IsBot() || !session->GetPlayer())
+                if (!session || IsBotSession(session) || !session->GetPlayer())
                     continue;
 
                 Player* player = session->GetPlayer();
@@ -10395,7 +10410,7 @@ public:
         for (auto const& pair : sWorldSessionMgr->GetAllSessions())
         {
             WorldSession* session = pair.second;
-            if (!session || session->IsBot())
+            if (!session || IsBotSession(session))
                 continue;
 
             Player* player = session->GetPlayer();
@@ -12933,7 +12948,7 @@ public:
     bool CanCreatureGossipHello(Player* player, Creature* /*creature*/) override
     {
         if (!g_cfg.enable || !g_tableReady || !player
-            || !player->GetSession() || player->GetSession()->IsBot())
+            || !player->GetSession() || IsBotSession(player->GetSession()))
             return false;
 
         PullPartyClose(player);
@@ -12961,7 +12976,7 @@ public:
         if (!g_cfg.enable || !g_cfg.followThroughTeleport || !player || !player->GetSession())
             return true;
 
-        if (player->GetSession()->IsBot())      // a bot's own teleports are not the player's
+        if (IsBotSession(player->GetSession()))      // a bot's own teleports are not the player's
             return true;
 
         MapEntry const* destination = sMapStore.LookupEntry(mapid);
@@ -12993,7 +13008,7 @@ public:
     {
         if (!g_cfg.enable || !g_tableReady)
             return;
-        if (!player || !player->GetSession() || !player->GetSession()->IsBot())
+        if (!player || !player->GetSession() || !IsBotSession(player->GetSession()))
             return;
 
         // only a body this module owns: the query is one indexed row, and a level
@@ -13018,7 +13033,7 @@ public:
         if (!g_cfg.enable || !g_tableReady)
             return;
 
-        if (!player->GetSession() || player->GetSession()->IsBot())
+        if (!player->GetSession() || IsBotSession(player->GetSession()))
             return;
 
         ChatHandler handler(player->GetSession());
@@ -13165,7 +13180,7 @@ public:
         if (!g_cfg.enable || !g_cfg.followThroughTeleport || !player || !player->GetSession())
             return;
 
-        if (player->GetSession()->IsBot())
+        if (IsBotSession(player->GetSession()))
             return;
 
         // After a spirit heal the pair may start the run apart: re-arm the follow so the
@@ -13182,7 +13197,7 @@ public:
         if (!g_cfg.enable || !g_cfg.followThroughTeleport || !player || !player->GetSession())
             return;
 
-        if (player->GetSession()->IsBot())
+        if (IsBotSession(player->GetSession()))
             return;
 
         uint32 const ownerGuid = player->GetGUID().GetCounter();
@@ -13216,7 +13231,7 @@ public:
         if (!g_cfg.enable || !g_cfg.dropExtraBotQuests || !g_tableReady || !questId)
             return;
 
-        if (!player || !player->GetSession() || player->GetSession()->IsBot())
+        if (!player || !player->GetSession() || IsBotSession(player->GetSession()))
             return;
 
         // The owner still holds it? Then nothing was abandoned (a partial drop or a
@@ -13271,7 +13286,7 @@ public:
             return;
 
         // Our own additions for the companion arrive here too; never recurse.
-        if (!player->GetSession() || player->GetSession()->IsBot())
+        if (!player->GetSession() || IsBotSession(player->GetSession()))
             return;
 
         // Bag contents are the thing this hook is about to change; a value cached by the

@@ -127,7 +127,8 @@
                     return NULL_SLOT;
         }
         StatsWeightCalculator score(owner);
-        score.SetQualityBlend(false);
+        // SetQualityBlend() is gone from playerbots: scoring now always uses the item's
+        // own stats, which is what the false blend asked for.
         float const offered = score.CalculateItem(item->GetEntry(), item->GetItemRandomPropertyId(), slot);
         float const equipped = current ? score.CalculateItem(current->GetEntry(), current->GetItemRandomPropertyId(), slot) : 0.0f;
         if (offered <= 0.0f || offered <= equipped * 1.10f)

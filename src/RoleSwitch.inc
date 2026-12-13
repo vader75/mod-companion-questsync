@@ -123,8 +123,9 @@
         }
         else if (CurrentSpecTab(bot) != want)
         {
-            PlayerbotFactory factory(bot, bot->GetLevel());
-            factory.InitTalentsTree(false, true, true, want);
+            // InitTalentsTree() no longer takes a tab; InitTalentsBySpecNo() is the
+            // current way to hand a bot the talents of a specific spec.
+            PlayerbotFactory::InitTalentsBySpecNo(bot, int(want), true);
         }
         SpendPointsIntoTree(bot, uint8(want));
         // At high levels a single tree may not have enough legal ranks for all owed points.

@@ -44,7 +44,7 @@
 
     static bool SupplyCraftReady(Player* bot, Player* owner, CraftPlan const& plan)
     {
-        if (bot->HasSpellCooldown(plan.recipe->spell) || !CanStoreCraftOutput(bot, plan))
+        if (bot->GetSpellHistory()->HasCooldown(plan.recipe->spell) || !CanStoreCraftOutput(bot, plan))
             return false;
         if (plan.spell->RequiresSpellFocus)
         {
