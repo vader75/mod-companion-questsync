@@ -15,7 +15,7 @@ Roles/gear/talents/strategies are described in `docs/companion-roles.md`.
 ## Tests — all must pass before a commit
 
 ```sh
-python -B -m unittest discover -s tests      # 389 tests, 13 skipped
+python -B -m unittest discover -s tests      # 430 tests, 13 skipped (7 known failures on master)
 python -B addon/CompanionSync/test_parse.py  # payload parsing, 15 cases
 python -B tests/lua_sandbox.py               # both Lua files load and answer
 ```
@@ -23,6 +23,15 @@ python -B tests/lua_sandbox.py               # both Lua files load and answer
 Most of the suite is **source-contract** tests: they read `src/mod_companion_questsync.cpp` as
 text and assert the shape of a function. A behaviour change needs the matching assertion updated
 in the same commit, and a new rule needs a new test in the file that already covers that area.
+
+## SQL — never assume a schema
+
+A bad column name is not a failed lookup in AzerothCore: `DatabaseWorkerPool::Query` treats a
+query error as fatal and aborts the process, so one wrong join takes the realm down with players
+online (`Unknown column 'c.id1' in 'on clause'`, 18 Dec 2026, mid-session). Probe
+`information_schema` once for anything a core version could rename - `CreatureEntryColumn()` is
+the pattern, `id` on current cores and `id1` on the older pooled-spawn layout - and pick the
+column from the answer. `tests/test_creature_entry_column.py` forbids the literal coming back.
 
 ## Build, stage, deploy
 
