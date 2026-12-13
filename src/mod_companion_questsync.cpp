@@ -3136,6 +3136,29 @@ namespace
             LOG_INFO("server.loading", "[CompanionQuestSync] {} notified owner about '{}' ({})", bot->GetName(), quest->GetTitle(), quest->GetQuestId());
     }
 
+    /// What this core calls the `creature` table's template-entry column.
+    ///
+    /// Newer AzerothCore has one `id`; older cores spread pooled spawns over `id1`/`id2`/`id3`.
+    /// A module that assumes either name dies on the other, and it does not die quietly: a bad
+    /// column name comes back as errno 1054, and `DatabaseWorkerPool::Query` treats a query
+    /// error as fatal, so one wrong join takes the whole worldserver down mid-session (which
+    /// is exactly what `c.id1` did here). Ask the schema once, then build every join from it.
+    std::string const& CreatureEntryColumn()
+    {
+        static std::string const column = []
+        {
+            if (QueryResult row = WorldDatabase.Query(
+                    "SELECT COLUMN_NAME FROM information_schema.columns "
+                    "WHERE table_schema = DATABASE() AND table_name = 'creature' "
+                    "AND column_name IN ('id', 'id1') ORDER BY COLUMN_NAME = 'id' DESC LIMIT 1"))
+                return row->Fetch()[0].Get<std::string>();
+
+            return std::string("id");
+        }();
+
+        return column;
+    }
+
     /// Where a quest is handed in, so the companion can say how far it is rather
     /// than just "I cannot do this".
     struct EnderSpot
@@ -3183,7 +3206,7 @@ namespace
             QueryResult result = WorldDatabase.Query(
                 "SELECT ct.name, c.position_x, c.position_y, c.position_z, c.map, ce.id, c.zoneId, c.phaseMask, 0 "
                 "FROM creature_questender ce JOIN creature_template ct ON ct.entry = ce.id "
-                "JOIN creature c ON c.id1 = ce.id WHERE ce.quest = {} "
+                "JOIN creature c ON c." + CreatureEntryColumn() + " = ce.id WHERE ce.quest = {} "
                 "UNION ALL "
                 "SELECT gt.name, g.position_x, g.position_y, g.position_z, g.map, ge.id, g.zoneId, g.phaseMask, 1 "
                 "FROM gameobject_questender ge JOIN gameobject_template gt ON gt.entry = ge.id "
@@ -3250,7 +3273,7 @@ namespace
         QueryResult result = WorldDatabase.Query(
             "SELECT ct.name, c.position_x, c.position_y, c.position_z, c.map, cs.id, c.zoneId, c.phaseMask, 0 "
             "FROM creature_queststarter cs JOIN creature_template ct ON ct.entry = cs.id "
-            "JOIN creature c ON c.id1 = cs.id WHERE cs.quest = {} "
+            "JOIN creature c ON c." + CreatureEntryColumn() + " = cs.id WHERE cs.quest = {} "
             "UNION ALL "
             "SELECT gt.name, g.position_x, g.position_y, g.position_z, g.map, gs.id, g.zoneId, g.phaseMask, 1 "
             "FROM gameobject_queststarter gs JOIN gameobject_template gt ON gt.entry = gs.id "
@@ -3707,7 +3730,7 @@ namespace
                 // lootid (template) is what the loot templates key on, not the entry
                 QueryResult rows = WorldDatabase.Query(
                     "SELECT c.position_x, c.position_y, c.map FROM creature c "
-                    "JOIN creature_template ct ON ct.entry = c.id1 "
+                    "JOIN creature_template ct ON ct.entry = c." + CreatureEntryColumn() + " "
                     "JOIN creature_loot_template clt ON clt.entry = ct.lootid AND clt.item = {} "
                     "GROUP BY c.guid", item);
 
