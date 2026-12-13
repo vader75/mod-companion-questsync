@@ -6,12 +6,11 @@ Roles/gear/talents/strategies are described in `docs/companion-roles.md`.
 
 ## Where to edit
 
-- Edit **here**. Never in `D:\Projects\wow-legends\modules\mod-companion-questsync` (a
-  git-ignored clone inside the realm tree) and never in the build tree
-  (`D:\Build\WOW_Legends_Server_Source\modules\mod-companion-questsync`). Pull those two; do not
+- Edit **here**. Never in a clone that lives inside a realm tree (git-ignored there) and never
+  in the build tree (`<acore-root>/modules/mod-companion-questsync`). Pull those two; do not
   copy files between them.
 - Refresh the build tree from this clone:
-  `scripts/install-to-server.sh D:/Build/WOW_Legends_Server_Source`
+  `scripts/install-to-server.sh <acore-root>`
 
 ## Tests — all must pass before a commit
 
@@ -29,8 +28,8 @@ in the same commit, and a new rule needs a new test in the file that already cov
 
 Full ladder, including the `rc.exe` `MSB6003` trap and the "prove the change is in the binary"
 step: `docs/state-of-play.md` → *Flows, in the order they run*. In short: install-to-server →
-`touch` the changed `.cpp` → `cmake --build D:/Build/build` → grep the built exe for a string the
-change emits → stage a copy in `D:/AppData/wow-legends/builds/`. Deploying needs the user's word;
+`touch` the changed `.cpp` → `cmake --build <build-dir>` → grep the built exe for a string the
+change emits → stage a copy in `<staging-dir>/builds/`. Deploying needs the user's word;
 the worldserver is started and stopped through the portal, never by signalling it.
 
 ## Docs ship with the code

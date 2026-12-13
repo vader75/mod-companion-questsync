@@ -140,9 +140,9 @@ is independent of `Sync capabilities 1`, which covers snapshots and heartbeat.
 
 ## Why a separate addon
 
-`WoWLegendsPlayer` ships with the repack (v0.5.0, eight tabs, ~2,700 lines). Edits there
-are overwritten by the next repack update, and its Companion tab is built around one
-permanent companion. This addon survives repack updates untouched, and the original tab
+The legacy all-in-one companion addon that ships with some repacks (v0.5.0, eight tabs,
+~2,700 lines) is overwritten by the next repack update, and its Companion tab is built
+around one permanent companion. This addon survives repack updates untouched, and the original tab
 still works if you prefer it — the two do not share state and can run at once.
 
 ## Tests

@@ -13,9 +13,9 @@ session, read this page, then `README.md` (install, commands, config, test comma
 | Location | Role | Rule |
 |---|---|---|
 | `github.com/vader75/mod-companion-questsync` (`master`) | **Project of record** | Everything lands here |
-| `D:\Projects\wow-legends-companion-questsync` | Working clone | Edit, commit, push |
-| `D:\Projects\wow-legends\modules\mod-companion-questsync` | Clone inside the realm tree (git-ignored there) | **Pull only** — never edit |
-| `D:\Build\WOW_Legends_Server_Source\modules\mod-companion-questsync` | Build tree | Refreshed from a clone, never edited |
+| This checkout | Working clone | Edit, commit, push |
+| `<acore-root>/modules/mod-companion-questsync` | Clone inside the realm tree (git-ignored there) | **Pull only** — never edit |
+| `<build-tree>/modules/mod-companion-questsync` | Build tree | Refreshed from a clone, never edited |
 | `<client>\Interface\AddOns\` | Installed addons | Installed by `scripts/install-to-server.sh` |
 
 **Both local clones are clones now.** The realm copy used to be a hand-copied folder; it was
@@ -25,12 +25,12 @@ files between them by hand.
 
 ```bash
 # bring any clone up to date
-git -C D:/Projects/wow-legends/modules/mod-companion-questsync pull --ff-only
-git -C D:/Projects/wow-legends-companion-questsync pull --ff-only
+git -C <acore-root>/modules/mod-companion-questsync pull --ff-only
+git -C <working-clone> pull --ff-only
 
 # they must report the same commit
-git -C D:/Projects/wow-legends/modules/mod-companion-questsync rev-parse --short HEAD
-git -C D:/Projects/wow-legends-companion-questsync rev-parse --short HEAD
+git -C <acore-root>/modules/mod-companion-questsync rev-parse --short HEAD
+git -C <working-clone> rev-parse --short HEAD
 ```
 
 Refresh the build tree and the client from a clone with
@@ -77,22 +77,22 @@ module, so they now live in `docs/` here.
 ## Flows, in the order they run
 
 1. **Change** the module in this clone — never in the realm copy, never in the build tree.
-2. **Refresh the build tree**: `scripts/install-to-server.sh D:/Build/WOW_Legends_Server_Source`,
+2. **Refresh the build tree**: `scripts/install-to-server.sh <acore-root>`,
    then `touch` the changed `.cpp`: a build can otherwise report success without recompiling it.
 3. **Build** (cmake is not on PATH):
    `"D:/Applications/VisualStudio2022BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"`
-   `--build D:/Build/build --config RelWithDebInfo --target worldserver --parallel 12`, and expect
+   `--build <build-dir> --config RelWithDebInfo --target worldserver --parallel 12`, and expect
    `0` matches for `error C|error LNK|error MSB`. The `rc.exe` step dies with
    `MSB6003 … The filename or extension is too long` at ~31 KB of include dirs: run
    `python scripts/fix-resource-includes.py` (from this clone), which trims the four
-   `ResourceCompile` items in the generated `D:/Build/build/src/server/apps/worldserver.vcxproj`
-   to `D:\Build\build;D:\Build\WOW_Legends_Server_Source\src\server\apps`, and rebuild. No source
+   `ResourceCompile` items in the generated `<build-dir>/src/server/apps/worldserver.vcxproj`
+   to `<build-dir>;<acore-root>\src\server\apps`, and rebuild. No source
    changes, and a CMake reconfigure undoes it - rerun the script then.
 4. **Prove it compiled**: the module `.obj` must be newer than the source it came from, and any
    change that adds a *string literal* should be checkable in
    `build/bin/RelWithDebInfo/worldserver.exe` (`python -c` over the bytes — comments and static
    function names prove nothing).
-5. **Stage** a copy as `D:/AppData/wow-legends/builds/worldserver-<date>-<slug>.exe`. Staged is a
+5. **Stage** a copy as `<staging-dir>/builds/worldserver-<date>-<slug>.exe`. Staged is a
    finished state: the running realm keeps the previous binary until the user restarts.
 6. **Deploy only on the user's word**, and only through the portal
    (`http://127.0.0.1:8080/#/server`): Stop the Worldserver card → wait for `:8085` to leave
@@ -109,11 +109,11 @@ module, so they now live in `docs/` here.
 - `.companionadmin integrity` over SOAP is the read-only health check (owners gone, bodies gone,
   bound twice, also in `wowlegends_companion`, ledger orphans). It works with nobody logged in.
 - SOAP authenticates against the account table; the credentials are in
-  `D:/AppData/wow-legends/portal.json` (`security.soapUser` / `security.soapPassword`), and the
+  `<staging-dir>/portal.json` (`security.soapUser` / `security.soapPassword`), and the
   envelope needs a bare `<command>` child — `<ns1:command>` returns "Command can not be empty".
 - Player commands (`.companionsync …`, `.companion …`) do **not** work over SOAP; the
   `.companionadmin` twins do.
-- Module log lines go to `D:/Applications/wow-legends-server/Server.log`, which is truncated on
+- Module log lines go to `<server-dir>/Server.log`, which is truncated on
   every boot — collect evidence before a restart.
 - This realm runs `cq_bindings` / `cq_pool` with **four** companions bound to one owner,
   `LevelMode 2`, `SpecFollowRole 2`, `Debug 2`, `IntervalSeconds 30`.

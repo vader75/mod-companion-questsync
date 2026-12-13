@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sync this module into a server source tree.
 #
-#     scripts/install-to-server.sh /path/to/WOW_Legends_Server_Source
+#     scripts/install-to-server.sh /path/to/acore-server-source
 #     scripts/install-to-server.sh /path/to/server-src /path/to/client/Interface/AddOns
 #
 # The module is copied to <server>/modules/mod-companion-questsync. That directory is

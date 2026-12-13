@@ -77,7 +77,7 @@ end
 GetLocale = function() return "enUS" end
 UnitName = function() return "Pilot" end
 UnitClass = function() return "Paladin", "PALADIN" end
-GetRealmName = function() return "WoW Legends - Local" end
+GetRealmName = function() return "Test Realm - Local" end
 time = function() return 100 end
 """
 

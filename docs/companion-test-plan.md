@@ -7,7 +7,7 @@ fails. Do them in order — later tests assume the earlier ones left a working c
 **Before you start**
 
 - Worldserver up (`.server info` answers over SOAP) and no error lines in
-  `D:\AppData\wow-legends\logs\world-test.log`
+  `<server-dir>\logs\world-test.log`
 - `CompanionSync` addon enabled (`/reload` first if it was just replaced)
 - Pilot character logged in, standing in a starting zone
 - Note the time when you start, so log lines can be matched to a test
@@ -15,8 +15,8 @@ fails. Do them in order — later tests assume the earlier ones left a working c
 If a test fails, grab the reason from:
 
 ```
-D:\AppData\wow-legends\logs\world-test.log        (console relay)
-D:\Applications\wow-legends-server\Server.log     (module log, authoritative)
+<server-dir>\logs\world-test.log   (console relay)
+<server-dir>\Server.log            (module log, authoritative)
 ```
 
 and send me the last 40 lines plus the test number.
@@ -161,7 +161,7 @@ either module advertises the retired body as stock. See the
 
 ## T9 — Coexistence with the original companion module
 
-1. Open `WoWLegendsPlayer` → **Companion** tab.
+1. Open the legacy repack addon's **Companion** tab.
    **Expected**: the original tab is present and unchanged (My companion / Create / Summon /
    Dismiss / Forget).
 2. Try to bind a body that the group module already owns via `.companionsync bind <name>`.
