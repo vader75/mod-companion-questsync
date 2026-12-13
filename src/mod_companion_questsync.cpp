@@ -1,9 +1,10 @@
 /*
  * mod-companion-questsync
  *
- * Keeps a player's companion (the bound bot recorded by mod-wowlegends in
- * `wowlegends_companion`) on the same quest log - and optionally the same
- * level - as its owner, so the two can always quest together.
+ * A companion quest-sync module for AzerothCore 3.3.5a with mod-playerbots. It keeps a
+ * player's companion - the bound bot this module records in `cq_bindings`, or the one a
+ * legacy allocator records in `wowlegends_companion` - on the same quest log, and
+ * optionally the same level, as its owner, so the two can always quest together.
  *
  * Why this exists
  * ---------------
