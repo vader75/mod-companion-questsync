@@ -701,6 +701,7 @@ namespace
     std::atomic<int> g_passiveStrategy{0};        // 0 unprobed, 1 usable, -1 not in this build
     std::atomic<int> g_quietColumn{0};            // 0 unknown, 1 present, -1 missing
     std::map<uint32, uint32> g_pinnedTarget;      // bot guid -> owner target we pointed it at
+    std::map<uint32, uint32> g_pinNextTry;        // bot guid -> when the order may be repeated
     std::map<uint32, std::vector<uint32>> g_petTauntOff;   // bot guid -> pet autocasts we turned off
     std::map<uint32, std::vector<uint32>> g_spellsWithheld;  // bot guid -> gap closers we muted
     std::map<uint32, uint32> g_roleApplyAt;       // bot guid -> last reconcile
@@ -1066,6 +1067,7 @@ namespace
         g_roleApplied.erase(botGuid);
         g_passiveHeld.erase(botGuid);
         g_pinnedTarget.erase(botGuid);
+        g_pinNextTry.erase(botGuid);
         g_petTauntOff.erase(botGuid);
         g_spellsWithheld.erase(botGuid);
         g_formationApplied.erase(botGuid);
@@ -1496,6 +1498,7 @@ namespace
     void SendQuestHunt(Player* owner, uint32 ownerGuid);
     // a live hunt is a fight the engagement policy must not smother with passive
     bool HuntHoldsEngage(Player* bot);
+    void ReleaseHuntLease(uint32 botGuid);
     // src/PoolStock.inc: reserve eligible AddClass bodies as free stock (PoolAutoStock).
     // Declared here because the pool card and the claim path are defined above the include.
     uint32 StockPool(bool force);
@@ -2156,6 +2159,7 @@ namespace
             // in: a stuck passive is a companion that ignores every order to fight
             ReleasePassive(bot);
             g_pinnedTarget.erase(botGuid);
+            g_pinNextTry.erase(botGuid);
             return;
         }
 
@@ -2205,9 +2209,14 @@ namespace
         else
             g_passiveHeld.erase(botGuid);
 
-        // "mine" is the only policy where the module names the target. It does so on *change*,
-        // not on every tick: "attack my target" persists its intent in the AI's prioritized
-        // targets, so repeating it is noise that fights the AI's own targeting.
+        // "mine" is the only policy where the module names the target.
+        //
+        // It used to name it once, on change, on the theory that "attack my target" persists in
+        // the AI's prioritized targets. It does not persist through a passive stance: the first
+        // order of a fight arrives while the passive strategy is still installed (removed on the
+        // line above, and ChangeStrategy lands on the AI's next update), the order is swallowed,
+        // and the pin then said "already ordered" - so the companion stood still while its owner
+        // fought. Retry until it is actually on the target, at most every few seconds.
         if (policy == "mine")
         {
             // the leash: never order a companion in from further away than its formation works
@@ -2217,17 +2226,40 @@ namespace
             uint32 const wantTarget = (ownerFighting && ownerHitsSomething)
                                           ? ownerTarget->GetGUID().GetCounter()
                                           : 0;
+
             uint32& pinned = g_pinnedTarget[botGuid];
             if (wantTarget != pinned)
             {
                 pinned = wantTarget;
-                if (wantTarget)
-                    ai->DoSpecificAction("attack my target");
+                g_pinNextTry.erase(botGuid);    // a new order may be tried at once
             }
+
+            if (!wantTarget)
+                return;
+
+            // An explicit order outranks the automatic hunt. Left armed, the hunt re-targets the
+            // companion a second later and the owner sees a companion that refused.
+            ReleaseHuntLease(botGuid);
+
+            Unit* const current = ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
+            if (current && current->GetGUID().GetCounter() == wantTarget)
+                return;                         // already on it
+
+            if (ai->HasStrategy("passive", BOT_STATE_COMBAT))
+                return;                         // still held: retried on the next pass
+
+            uint32 const now = static_cast<uint32>(time(nullptr));
+            auto const next = g_pinNextTry.find(botGuid);
+            if (next != g_pinNextTry.end() && now < next->second)
+                return;
+
+            ai->DoSpecificAction("attack my target");
+            g_pinNextTry[botGuid] = now + 4;
         }
         else if (g_pinnedTarget.erase(botGuid))
         {
             // the policy changed away from mine: stop pinning anything
+            g_pinNextTry.erase(botGuid);
         }
     }
 

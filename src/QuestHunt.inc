@@ -173,6 +173,13 @@ namespace
         }
     }
 
+    /// The owner has named a target, so the automatic hunt stands down for this companion.
+    /// Its lease is what keeps ApplyEngagement from putting the passive stance straight back.
+    void ReleaseHuntLease(uint32 botGuid)
+    {
+        g_huntLease.erase(botGuid);
+    }
+
     bool HuntHoldsEngage(Player* bot)
     {
         if (!bot)

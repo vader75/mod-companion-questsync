@@ -81,8 +81,12 @@ Keep the layers separate so each feature is a small addition:
 ### Sequenced work, smallest first
 
 1. **Done** - `auto` reverts the ledger and releases the stance.
-2. **Done** - `mine` pins the target on change only, through the AI's own input
-   (`DoSpecificAction("attack my target")`), never a whisper per tick.
+2. **Done, then corrected** - `mine` pins the target through the AI's own input
+   (`DoSpecificAction("attack my target")`), never a whisper per tick. On change only was too
+   little: the first order of a fight goes out while the passive stance is still installed and
+   is swallowed, so the pin now repeats while the companion is off-target (every four seconds,
+   and never while passive is still held), and an owner target releases the hunt's lease so the
+   automatic hunt cannot re-target the companion a second later.
 3. **Done** - `.companionsync inspect [name]`: role, engagement, quiet, active strategies,
    ledger contents, and every reason something is missing.
 4. **Done** - the role table is data (`kClassRules`), so a class is a row: druid forms are two

@@ -45,11 +45,22 @@ class TranslationTable(unittest.TestCase):
 
 
 class TargetPin(unittest.TestCase):
-    def test_the_pin_is_event_driven_not_polled(self):
+    def test_the_order_is_repeated_until_the_companion_is_on_target(self):
+        # It was ordered once, on change, and never again. The first order of every fight went
+        # out while the passive stance was still installed (removed on the line above, and
+        # ChangeStrategy lands on the AI's next update), so it was swallowed - and the pin then
+        # recorded the target as ordered. The companion stood still while its owner fought.
         body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 6000)
         self.assertIn("uint32& pinned = g_pinnedTarget[botGuid];", body)
         self.assertIn("if (wantTarget != pinned)", body)
+        self.assertIn('if (ai->HasStrategy("passive", BOT_STATE_COMBAT))', body)
+        self.assertIn("g_pinNextTry[botGuid] = now + 4;", body)
         self.assertNotIn('HandleCommand(CHAT_MSG_WHISPER, "attack"', body)
+
+    def test_an_owner_target_outranks_the_hunt(self):
+        body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 6000)
+        self.assertIn("ReleaseHuntLease(botGuid);", body)
+        self.assertLess(body.index("ReleaseHuntLease(botGuid);"), body.index('DoSpecificAction("attack my target")'))
 
     def test_the_pin_uses_the_ai_input_not_a_swing(self):
         body = slice_from("    void ApplyEngagement(Player* owner, Player* bot)", 6000)
