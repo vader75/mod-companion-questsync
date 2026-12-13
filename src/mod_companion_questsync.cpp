@@ -76,6 +76,7 @@ extern DBCStorage<AreaTableEntry> sAreaTableStore;
 #include "AiFactory.h"       // which talent tree a companion is actually in
 #include "AttackAction.h"
 #include "AiObjectContext.h"  // the AI's own "current target", set before asking it to attack
+#include "Formations.h"       // set a companion's formation without the chat reply
 #include "Engine.h"
 #include "LootObjectStack.h" // strip gathering nodes from a bot's loot stack
 #include "ReachTargetActions.h"
@@ -10487,6 +10488,29 @@ namespace
     /// including in combat, which is the point - and re-asserting a formation a bot already has
     /// would only cost a whisper. It is re-sent on change, after a summon, and on the slow
     /// reconcile, because a bot can be recreated with its own persisted formation.
+    /// Put a companion in a formation without asking playerbots to say so.
+    ///
+    /// `formation <name>` is a chat command: SetFormationAction answers every one of them with
+    /// "Formation set to: X" to the master. This module re-asserts spacing as the owner moves
+    /// and fights - near when standing still, the role's shape in combat - so the command form
+    /// turned normal play into a whisper per step. Writing the value is the same store minus
+    /// the answer. An unknown name still falls back to the command, which reports the bad
+    /// name once instead of leaving the companion silently in the wrong shape.
+    bool SetCompanionFormation(PlayerbotAI* ai, Player* owner, std::string const& name)
+    {
+        if (!ai)
+            return false;
+
+        if (AiObjectContext* context = ai->GetAiObjectContext())
+        {
+            FormationValue* value = dynamic_cast<FormationValue*>(context->GetValue<Formation*>("formation"));
+            if (value && value->Load(name))
+                return true;
+        }
+
+        return owner && ai->HandleCommand(CHAT_MSG_WHISPER, "formation " + name, owner);
+    }
+
     void ApplyFormation(Player* owner)
     {
         if (!owner || !owner->IsInWorld() || !owner->IsAlive())
@@ -10512,7 +10536,7 @@ namespace
             if (!ai)
                 continue;
 
-            ai->HandleCommand(CHAT_MSG_WHISPER, "formation " + target, owner);
+            SetCompanionFormation(ai, owner, target);
             g_formationApplied[botGuid] = target;
         }
     }

@@ -129,9 +129,12 @@ class MovementContract(unittest.TestCase):
         self.assertNotIn("MoveFollow", body)
         self.assertNotIn("GetMotionMaster", body)
 
-    def test_it_sets_the_formation_through_the_bots_own_verb(self):
+    def test_it_sets_the_formation_without_the_chat_answer(self):
+        # It used to whisper `formation <name>` at the bot, and playerbots answers every one
+        # of those with "Formation set to: X" - a whisper per step of normal play.
         body = slice_from("    void ApplyFormation(Player* owner)", 2400)
-        self.assertIn('ai->HandleCommand(CHAT_MSG_WHISPER, "formation " + target, owner);', body)
+        self.assertIn("SetCompanionFormation(ai, owner, target);", body)
+        self.assertNotIn('"formation " + target', body)
 
     def test_it_speaks_only_on_change(self):
         body = slice_from("    void ApplyFormation(Player* owner)", 2400)
