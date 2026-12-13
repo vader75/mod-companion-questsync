@@ -1,0 +1,239 @@
+diff --git a/src/server/game/Entities/Player/TradeData.h b/src/server/game/Entities/Player/TradeData.h
+index 83e5c116d..e138a2635 100644
+--- a/src/server/game/Entities/Player/TradeData.h
++++ b/src/server/game/Entities/Player/TradeData.h
+@@ -19,6 +19,12 @@
+ #define __TRADE_DATA_H__
+ 
+ #include "Define.h"
++#include <functional>
++#include <future>
++#include <utility>
++
++#define AC_TRADE_OFFER_GUARD 1
++#define AC_TRADE_OFFER_COMMIT 1
+ 
+ class Item;
+ class ObjectGuid;
+@@ -58,6 +64,23 @@ public:                                                 // constructors
+     [[nodiscard]] bool IsAccepted() const { return _accepted; }
+     void SetAccepted(bool state, bool forTrader = false);
+ 
++    using OfferGuard = std::function<bool(Player*, Player*, TradeData const*)>;
++    void SetOfferGuard(uint64 token, OfferGuard guard)
++    {
++        _offerToken = token;
++        _offerGuard = std::move(guard);
++    }
++    [[nodiscard]] uint64 GetOfferToken() const { return _offerToken; }
++    [[nodiscard]] bool AcceptsOffer() const { return !_offerGuard || _offerGuard(_player, _trader, this); }
++
++    // The companion needs a real window and the result of the inventory save,
++    // not a heuristic based on TradeData disappearing.
++    using OfferCommit = std::function<void(bool, std::shared_future<bool>)>;
++    void SetOfferCommit(OfferCommit receipt) { _offerCommit = std::move(receipt); }
++    [[nodiscard]] OfferCommit TakeOfferCommit() { return std::exchange(_offerCommit, {}); }
++    void MarkOfferWindowOpen() { _offerWindowOpen = true; }
++    [[nodiscard]] bool IsOfferWindowOpen() const { return _offerWindowOpen; }
++
+     [[nodiscard]] bool IsInAcceptProcess() const { return m_acceptProccess; }
+     void SetInAcceptProcess(bool state) { m_acceptProccess = state; }
+ 
+@@ -65,6 +88,10 @@ private:                                                // internal functions
+     void Update(bool for_trader = true);
+ 
+ private:                                                // fields
++    uint64 _offerToken = 0;
++    OfferGuard _offerGuard;
++    OfferCommit _offerCommit;
++    bool _offerWindowOpen = false;
+     Player*    _player;                                // Player who own of this TradeData
+     Player*    _trader;                                // Player who trade with m_player
+ 
+diff --git a/src/server/game/Handlers/TradeHandler.cpp b/src/server/game/Handlers/TradeHandler.cpp
+index 9584fb999..9c2674a82 100644
+--- a/src/server/game/Handlers/TradeHandler.cpp
++++ b/src/server/game/Handlers/TradeHandler.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include "Chat.h"
++#include "DatabaseEnv.h"
+ #include "Item.h"
+ #include "Language.h"
+ #include "Log.h"
+@@ -31,6 +32,7 @@
+ #include "World.h"
+ #include "WorldPacket.h"
+ #include "WorldSession.h"
++#include <map>
+ 
+ void WorldSession::SendTradeStatus(TradeStatusInfo const& info)
+ {
+@@ -243,9 +245,51 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+     Player* trader = my_trade->GetTrader();
+ 
+     TradeData* his_trade = trader->m_trade;
+-    if (!his_trade)
++    if (!his_trade || his_trade->GetTrader() != _player)
+         return;
+ 
++    bool const guardedOffer = my_trade->GetOfferToken() || his_trade->GetOfferToken();
++    // The module arms the companion's side after filling the offer. Ignore bot
++    // accept opcodes, including delayed AI callbacks from an earlier window;
++    // only the human's opcode can complete this trade. Leave both flags alone.
++    if (guardedOffer && IsBot())
++        return;
++
++    // Keep the trade records on a rejected accept. Playerbots uses their
++    // disappearance after this opcode to recognise a completed transfer.
++    auto const rejectAccept = [&]
++    {
++        my_trade->SetAccepted(false);
++        his_trade->SetAccepted(false);
++    };
++
++    if (((IsBot() || trader->GetSession()->IsBot()) &&
++         (_player->IsInCombat() || trader->IsInCombat())) ||
++        !my_trade->AcceptsOffer() || !his_trade->AcceptsOffer())
++    {
++        rejectAccept();
++        return;
++    }
++
++    // Direct server-side callers can bypass the client handler's slot checks.
++    // A pointer repeated in the transfer arrays can be consumed by a merge in
++    // the first slot, then accessed again in a later slot.
++    for (uint8 slot = 0; slot < TRADE_SLOT_TRADED_COUNT; ++slot)
++    {
++        Item const* mine = my_trade->GetItem(TradeSlots(slot));
++        Item const* theirs = his_trade->GetItem(TradeSlots(slot));
++        for (uint8 earlier = 0; earlier < slot; ++earlier)
++        {
++            if ((mine && mine == my_trade->GetItem(TradeSlots(earlier))) ||
++                (theirs && theirs == his_trade->GetItem(TradeSlots(earlier))))
++            {
++                LOG_ERROR("network.opcode", "Trade canceled: duplicate item in trade slots");
++                rejectAccept();
++                return;
++            }
++        }
++    }
++
+     Item* myItems[TRADE_SLOT_TRADED_COUNT]  = { };
+     Item* hisItems[TRADE_SLOT_TRADED_COUNT] = { };
+ 
+@@ -491,6 +535,35 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+             }
+         }
+ 
++        // A storage failure can return a stack to its source even after trade
++        // preflight succeeds. For guarded offers, check exact inventory
++        // deltas by entry; successful stack merges can destroy the source GUID.
++        auto myOfferCommit = my_trade->TakeOfferCommit();
++        auto hisOfferCommit = his_trade->TakeOfferCommit();
++        std::map<uint32, std::pair<int64, int64>> expected;
++        if (guardedOffer)
++        {
++            auto expect = [&](TradedItemInfo const& item, int64 sign)
++            {
++                if (!item.present)
++                    return;
++                auto [it, added] = expected.try_emplace(item.entry);
++                auto& [mine, theirs] = it->second;
++                if (added)
++                {
++                    mine = _player->GetItemCount(item.entry);
++                    theirs = trader->GetItemCount(item.entry);
++                }
++                mine += sign * item.count;
++                theirs -= sign * item.count;
++            };
++            for (uint8 i = 0; i < TRADE_SLOT_TRADED_COUNT; ++i)
++            {
++                expect(myItemsInfo[i], -1);
++                expect(hisItemsInfo[i], 1);
++            }
++        }
++
+         // execute trade: 1. remove
+         for (uint8 i = 0; i < TRADE_SLOT_TRADED_COUNT; ++i)
+         {
+@@ -649,6 +722,17 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+         delete trader->m_trade;
+         trader->m_trade = nullptr;
+ 
++        // Did the offered stack sizes actually move? A companion hand-off is only
++        // complete when both sides hold what the offer promised.
++        bool transferred = true;
++        if (guardedOffer)
++        {
++            transferred = !expected.empty();
++            for (auto const& [entry, counts] : expected)
++                transferred = transferred && _player->GetItemCount(entry) == counts.first &&
++                    trader->GetItemCount(entry) == counts.second;
++        }
++
+         // We can't use single transaction with different databases.
+         if (needsCrossrealmHandling)
+         {
+@@ -658,7 +742,18 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+ 
+             trans = CharacterDatabase.BeginTransaction();
+             trader->SaveInventoryAndGoldToDB(trans);
+-            CharacterDatabase.CommitTransaction(trans);
++            if (myOfferCommit || hisOfferCommit)
++            {
++                // No single transaction spans two databases, so report the second save
++                // (the one that can still be in flight) to the callbacks.
++                auto saved = CharacterDatabase.AsyncCommitTransaction(trans).m_future.share();
++                if (myOfferCommit)
++                    myOfferCommit(transferred, saved);
++                if (hisOfferCommit)
++                    hisOfferCommit(transferred, saved);
++            }
++            else
++                CharacterDatabase.CommitTransaction(trans);
+         }
+         else
+         {
+@@ -666,12 +761,25 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
+             CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+             _player->SaveInventoryAndGoldToDB(trans);
+             trader->SaveInventoryAndGoldToDB(trans);
+-            CharacterDatabase.CommitTransaction(trans);
++            if (myOfferCommit || hisOfferCommit)
++            {
++                auto saved = CharacterDatabase.AsyncCommitTransaction(trans).m_future.share();
++                if (myOfferCommit)
++                    myOfferCommit(transferred, saved);
++                if (hisOfferCommit)
++                    hisOfferCommit(transferred, saved);
++            }
++            else
++                CharacterDatabase.CommitTransaction(trans);
+         }
+ 
+-        info.Status = TRADE_STATUS_TRADE_COMPLETE;
++        // The native status reports the in-memory transfer, not its async save.
++        // An incomplete transfer closes the window without claiming rollback.
++        info.Status = transferred ? TRADE_STATUS_TRADE_COMPLETE : TRADE_STATUS_TRADE_CANCELED;
+         trader->GetSession()->SendTradeStatus(info);
+         SendTradeStatus(info);
++        if (!transferred && !myOfferCommit && !hisOfferCommit)
++            ChatHandler(this).SendSysMessage("Not all offered items moved. Check your bags before retrying.");
+     }
+     else
+     {
+@@ -695,6 +803,11 @@ void WorldSession::HandleBeginTradeOpcode(WorldPacket& /*recvPacket*/)
+     if (!my_trade)
+         return;
+ 
++    TradeData* other = my_trade->GetTrader()->GetTradeData();
++    if (!other || other->GetTrader() != _player)
++        return;
++    my_trade->MarkOfferWindowOpen();
++    other->MarkOfferWindowOpen();
+     TradeStatusInfo info;
+     info.Status = TRADE_STATUS_OPEN_WINDOW;
+     my_trade->GetTrader()->GetSession()->SendTradeStatus(info);
