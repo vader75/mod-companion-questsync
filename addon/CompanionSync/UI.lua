@@ -617,25 +617,35 @@ local function OrderTooltip(card, id)
 
     if not available then
         if keepValue then
-            GameTooltip:AddLine("Not for this companion - " .. (reason or "the class cannot honour it") .. ".",
+            GameTooltip:AddLine("Disabled - " .. (reason or "this companion cannot use it") .. ".",
                 0.85, 0.6, 0.35, true)
         else
-            GameTooltip:AddLine("Not available yet - " .. (reason or "the server has not sent this answer") .. ".",
+            GameTooltip:AddLine("Disabled - " .. (reason or "the server has not sent this answer") .. ".",
                 0.75, 0.6, 0.4, true)
         end
+        -- the way out, which differs per reason: a migration to apply, a fight to leave, a lever
+        -- to set first, or simply nothing this companion can do about it
         if reason == "no options migration" then
             GameTooltip:AddLine("Apply sql/companion-options.sql once, then reload.", 0.6, 0.6, 0.62, true)
         elseif reason == "the last change is settling" then
             GameTooltip:AddLine("The server allows one role change per companion per window.", 0.6, 0.6, 0.62, true)
+        elseif reason == "hunt is off" then
+            GameTooltip:AddLine("Set Hunt to On first - reach only shapes a hunt.", 0.6, 0.6, 0.62, true)
+        elseif reason == "tank or auto role only" then
+            GameTooltip:AddLine("Set the role to tank or auto to lead a pull.", 0.6, 0.6, 0.62, true)
+        elseif reason:find("^no .+ tree for a ") then
+            GameTooltip:AddLine("Click it once to move to the next role this class can hold.", 0.6, 0.6, 0.62, true)
+        elseif reason == "melee only" or reason == "a warrior's Charge only" then
+            GameTooltip:AddLine("Nothing to set here - the realm's answer still governs this companion.", 0.6, 0.6, 0.62, true)
         else
             GameTooltip:AddLine("The server answers on its next poll - press Refresh in the footer if it stays.", 0.6, 0.6, 0.62, true)
         end
         return
     end
     if card.rowsFrozen then
-        GameTooltip:AddLine("Out of date - this card is showing its last known answer. Press Refresh.", 0.75, 0.6, 0.4, true)
+        GameTooltip:AddLine("Disabled - this card is showing its last known answer. Press Refresh.", 0.75, 0.6, 0.4, true)
     elseif reason then
-        GameTooltip:AddLine("Not for this companion - " .. reason .. ".", 0.85, 0.6, 0.35, true)
+        GameTooltip:AddLine("Worth knowing - " .. reason .. ".", 0.85, 0.6, 0.35, true)
     end
 
     if inherited and realm then
@@ -792,6 +802,19 @@ local function CreateCard()
         chip.value:SetHeight(13)
         chip.value:SetJustifyH("LEFT")
         chip.value:SetText("")
+        -- A disabled Button can swallow its own mouse events, and a greyed chip with no tooltip is
+        -- precisely the case that needs explaining. The overlay owns the pointer while the chip is
+        -- unusable and hands it straight back when the chip can be clicked.
+        local hover = CreateFrame("Frame", nil, chip)
+        hover:SetAllPoints(chip)
+        hover:SetFrameLevel(chip:GetFrameLevel() + 4)
+        hover:EnableMouse(false)
+        hover:SetScript("OnEnter", function() chip:GetScript("OnEnter")(chip) end)
+        hover:SetScript("OnLeave", function()
+            chip:GetScript("OnLeave")()
+            GameTooltip:Hide()
+        end)
+        chip.hover = hover
         chip.rowId = id
         chip.rowLabel = label
         chip.rowWidth = width
@@ -982,7 +1005,9 @@ UpdateChips = function(card)
         chip.tag:SetText(available and inherited and not card.rowsFrozen and "realm" or "")
         chip.value:SetText(text)
         chip.value:SetTextColor(tone, tone == 1.0 and 0.82 or tone, tone == 1.0 and 0.30 or (tone + 0.04))
-        EnableButton(chip, available and not card.rowsFrozen)
+        local usable = available and not card.rowsFrozen
+        EnableButton(chip, usable)
+        if chip.hover then chip.hover:EnableMouse(not usable) end
     end
 
     if card.whyText then

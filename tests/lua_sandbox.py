@@ -36,6 +36,10 @@ local function make_stub()
             if k == "Enable" then return function(self) rawset(self, "enabled", true) end end
             if k == "Disable" then return function(self) rawset(self, "enabled", false) end end
             if k == "IsEnabled" then return function(self) return rawget(self, "enabled") ~= false end end
+            if k == "EnableMouse" then return function(self, on) rawset(self, "mouseEnabled", on and true or false) end end
+            -- GetFrameLevel is a number in the client; a stub must not hand back a table where the
+            -- addon does arithmetic
+            if k == "GetFrameLevel" then return function(self) return rawget(self, "frameLevel") or 1 end end
             return function(...) return make_stub() end
         end,
         __newindex = function(t, k, v) rawset(t, k, v) end,
@@ -57,6 +61,11 @@ UIParent = make_stub()
 Minimap = make_stub()
 DEFAULT_CHAT_FRAME = make_stub()
 GameTooltip = make_stub()
+GameTooltip.lines = {}
+GameTooltip.AddLine = function(self, text) self.lines[#self.lines + 1] = text end
+GameTooltip.SetOwner = function(self) self.lines = {} end
+GameTooltip.Show = function(self) end
+GameTooltip.Hide = function(self) self.lines = {} end
 SlashCmdList = {}
 StaticPopupDialogs = {}
 StaticPopup_Show = function() return make_stub() end
@@ -362,6 +371,17 @@ def main() -> int:
             assert(byId.engage.enabled, "engage greyed out for a priest")
             -- options and hunt are class-independent and stay usable
             assert(byId.mail.enabled and byId.hunt.enabled)
+
+            -- Every unusable chip must explain itself on hover, and a disabled Button cannot be
+            -- relied on for mouse events: the overlay takes the pointer exactly while the chip is
+            -- unusable and hands it back when the chip can be clicked.
+            assert(byId.gap.hover and byId.gap.hover.mouseEnabled == true, "disabled chip has no hover surface")
+            byId.gap.hover:GetScript("OnEnter")()
+            local tip = table.concat(GameTooltip.lines, " | ")
+            assert(tip:find("Disabled - a warrior's Charge only", 1, true), tip)
+            assert(tip:find("Nothing to set here", 1, true), tip)
+            assert(byId.mail.hover.mouseEnabled == false, "a usable chip kept the overlay's pointer")
+            assert(byId.role.hover.mouseEnabled == false, "the flagged role chip should still be clickable")
 
             -- a role below the talent gate is behaviour only, and the card must say that rather
             -- than let a player read "nothing happened" as a refusal

@@ -31,8 +31,16 @@ Under the two rows sits the signpost, at most two lines:
 - `Releasing - no order is in force until the server confirms.` / `Showing the last answer the
   server sent - press Refresh to ask again.`
 
-Hovering any chip still gives that chip's own sentence. Chips are not flagged, coloured amber or
-explained one by one: a row of `n/a` marks was the confusing part.
+Hovering any chip still gives that chip's own sentence - **including while it is disabled**, which
+is when the explanation matters. A disabled `Button` cannot be relied on for mouse events on 3.3.5,
+so each chip carries an overlay frame that takes the pointer exactly while the chip is unusable
+and hands it straight back once the chip can be clicked. The tooltip for a disabled chip always
+leads with `Disabled - <reason>` and then names the way out: apply the migration, leave combat,
+set Hunt first, click once to move the role, or `Nothing to set here` when the class simply has no
+such action.
+
+Chips are not flagged, coloured amber or explained one by one: a row of `n/a` marks was the
+confusing part.
 
 ## The role ladder is per class
 
@@ -122,6 +130,7 @@ tabs keep their state dots; the six chips in each row fit inside the 616px padde
 | --- | --- |
 | Twelve chips in two rows inside the card; nothing overlaps | `test_layout_contract.py` |
 | Per-class ladders, the unfit-role advisory, the `Roles` line shape, and no `fits and nil or text` trap | `test_roles_contract.py` |
+| A disabled chip's hover surface takes the pointer, a usable one hands it back | `lua_sandbox.py` |
 | Gap-closer and tank-first gates as the server applies them | `test_combat_tactics_contract.py` |
 | Hunt/Reach realm row and legacy fallback | `test_quest_hunt_contract.py` |
 | Exact command per click, repaint from payload, gated chips disabled with their answer still visible, the signpost sentence naming them, a valid role producing no sentence at all, a priest's Role stepping to `healer` | `lua_sandbox.py` |
