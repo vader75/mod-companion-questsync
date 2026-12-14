@@ -485,7 +485,7 @@ local function OrderState(card, id)
     local option = OptionRowFor(id)
     if option then
         if G.OptionsAvailable ~= true then
-            return "Unavailable", false, nil, nil, false, nil, "the server has no options migration"
+            return "Unavailable", false, nil, nil, false, nil, "no options migration"
         end
         local value, inherited = G.OptionState(name, option)
         local label = G.OptionLabel(option, value)
@@ -503,8 +503,12 @@ local function OrderState(card, id)
         end
         -- an unfit role is still shown: it is what the companion is on, and hiding it would leave
         -- the player wondering why the companion behaves like a tank
-        local why = RoleFitsClass(companion, current) and nil
-            or ("no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class"))
+        -- NOT `fits and nil or text`: in Lua that always yields the text, because `true and nil`
+        -- is nil and nil or text is text. That mistake flagged a valid role as n/a on every card.
+        local why
+        if not RoleFitsClass(companion, current) then
+            why = "no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class") 
+        end
         return current, false, nil, nextRole, true, current, why, true
     elseif id == "engage" then
         local policy = G.Engage and G.Engage[name]
@@ -528,7 +532,13 @@ local function OrderState(card, id)
         for _, rung in ipairs(HUNT_REACHES) do
             if rung > stored then nextReach = rung break end
         end
-        return (stored == 0 and "Realm" or (stored .. "y")), stored == 0, stored == 0 and realm or nil,
+        local text = (stored == 0 and "Realm" or (stored .. "y"))
+        -- reach only shapes a hunt. With Hunt off the lever exists but nothing reads it.
+        if hunt.mode == 1 then
+            return text, stored == 0, nil, nil, false, (stored == 0 and realm) or text,
+                "hunt is off", true
+        end
+        return text, stored == 0, stored == 0 and realm or nil,
             (nextReach == 0 and "Realm" or (nextReach .. "y")), true,
             (stored == 0 and realm) or (stored .. "y"), nil
     end
@@ -541,11 +551,17 @@ local function OrderState(card, id)
     -- PlayerbotAI::IsMelee), and gap closers are the warrior's Charge family. Offering a lever the
     -- class cannot pull is the same lie as offering a priest the tank role.
     if id == "gap" and companion.classId ~= GAP_CLOSER_FAMILY then
-        return label, false, nil, nil, false, label, "gap closers are a warrior's Charge", true
+        return label, false, nil, nil, false, label, "a warrior's Charge only", true
+    end
+    if id == "tank" then
+        local role = G.Roles and G.Roles[name]
+        if role and role ~= "tank" and role ~= "auto" then
+            return label, false, nil, nil, false, label, "tank or auto role only", true
+        end
     end
     if (id == "tank" or id == "flank") and not MELEE_CLASSES[companion.classId or 0] then
         return label, false, nil, nil, false, label,
-            (id == "tank" and "only a class that swings leads the pull" or "only a class that swings guards a flank"), true
+            "melee only", true
     end
     local inherited = label == "Default"
     local realm = inherited and G.CombatTacticsRealm and G.CombatTacticsRealm[id] or nil
@@ -593,13 +609,13 @@ local function OrderTooltip(card, id)
 
     if not available then
         if keepValue then
-            GameTooltip:AddLine("This companion cannot use it here - " .. (reason or "the class cannot honour it") .. ".",
+            GameTooltip:AddLine("Not for this companion - " .. (reason or "the class cannot honour it") .. ".",
                 0.85, 0.6, 0.35, true)
         else
             GameTooltip:AddLine("Not available yet - " .. (reason or "the server has not sent this answer") .. ".",
                 0.75, 0.6, 0.4, true)
         end
-        if reason == "the server has no options migration" then
+        if reason == "no options migration" then
             GameTooltip:AddLine("Apply sql/companion-options.sql once, then reload.", 0.6, 0.6, 0.62, true)
         elseif reason == "the last change is settling" then
             GameTooltip:AddLine("The server allows one role change per companion per window.", 0.6, 0.6, 0.62, true)
@@ -611,7 +627,7 @@ local function OrderTooltip(card, id)
     if card.rowsFrozen then
         GameTooltip:AddLine("Out of date - this card is showing its last known answer. Press Refresh.", 0.75, 0.6, 0.4, true)
     elseif reason then
-        GameTooltip:AddLine("The server cannot honour this here - " .. reason .. ".", 0.85, 0.6, 0.35, true)
+        GameTooltip:AddLine("Not for this companion - " .. reason .. ".", 0.85, 0.6, 0.35, true)
     end
 
     if inherited and realm then
@@ -740,22 +756,32 @@ local function CreateCard()
             GameTooltip:Show()
         end, false)
         chip:SetPoint("TOPLEFT", x, y)
-        chip:SetHeight(32)
-        -- The template's own font string is 12px and clips a long answer mid-word. The chip draws
-        -- two lines instead: a dim 10px name, and the answer itself underneath in 12px.
+        chip:SetHeight(28)
+        -- Two lines, each with a fixed height: a 10px name, the answer at 12px underneath. The
+        -- heights matter - a name long enough to wrap used to print its second line straight over
+        -- the answer, which is exactly what made the row look broken.
         local template = chip:GetFontString()
         template:SetText("")
         template:Hide()
         chip.caption = chip:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        chip.caption:SetPoint("TOPLEFT", 8, -5)
-        chip.caption:SetWidth(width - 16)
+        chip.caption:SetPoint("TOPLEFT", 8, -4)
+        chip.caption:SetWidth(width - 14)
+        chip.caption:SetHeight(11)
         chip.caption:SetJustifyH("LEFT")
         chip.caption:SetText(label)
         chip.caption:SetTextColor(0.55, 0.53, 0.50)
+        -- the realm tag is its own string on the right, so it can never push the name wide enough
+        -- to wrap, and it is dropped rather than clipped when the chip is too narrow for it
+        chip.tag = chip:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        chip.tag:SetPoint("TOPRIGHT", -7, -4)
+        chip.tag:SetWidth(width - 14)
+        chip.tag:SetHeight(11)
+        chip.tag:SetJustifyH("RIGHT")
+        chip.tag:SetText("")
         chip.value = chip:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        chip.value:SetPoint("TOPLEFT", 8, -16)
+        chip.value:SetPoint("TOPLEFT", 8, -15)
         chip.value:SetWidth(width - 16)
-        chip.value:SetHeight(14)
+        chip.value:SetHeight(13)
         chip.value:SetJustifyH("LEFT")
         chip.value:SetText("")
         chip.rowId = id
@@ -766,8 +792,12 @@ local function CreateCard()
 
     -- 616px of usable card width, in two labelled zones: what it should do, then how it behaves. The
     -- captions are the whole reason the rows read as two answers rather than one long list.
-    card.chipTitleOne = Label(card, "WHAT IT SHOULD DO", 16, -120)
-    card.chipTitleTwo = Label(card, "HOW IT BEHAVES", 16, -170)
+    card.chipTitleOne = Label(card, "WHAT IT SHOULD DO", 16, -116)
+    card.chipTitleTwo = Label(card, "HOW IT BEHAVES", 16, -162)
+    -- One sentence under the rows instead of five flags on them: which orders are not offered,
+    -- and why, in the order the chips sit. This is the signpost the row was missing.
+    card.whyText = Label(card, "", 16, -207, 584)
+    card.whyText:SetHeight(26)
     -- widths spend the row: 586 = 616 usable minus five 6px gaps, in both rows
     local CHIP_ONE = { { "role", "Role", 96 }, { "hunt", "Hunt", 96 }, { "reach", "Reach", 96 },
                        { "handin", "Hand-in", 108 }, { "mail", "Mail", 96 }, { "produce", "Craft", 94 } }
@@ -777,12 +807,12 @@ local function CreateCard()
 
     local x = 16
     for _, spec in ipairs(CHIP_ONE) do
-        AddChip(spec[1], spec[2], spec[3], x, -134)
+        AddChip(spec[1], spec[2], spec[3], x, -130)
         x = x + spec[3] + 6
     end
     x = 16
     for _, spec in ipairs(CHIP_TWO) do
-        AddChip(spec[1], spec[2], spec[3], x, -184)
+        AddChip(spec[1], spec[2], spec[3], x, -176)
         x = x + spec[3] + 6
     end
 
@@ -817,7 +847,7 @@ local function CreateCard()
         G.RequestSupplyCatalog()
     end, "Refresh supplies - check what this companion has ready and what it can craft.")
     card.supplyRefresh:SetPoint("TOPLEFT", 360, -268)
-    card.supplyStatus = Label(card, "", 16, -246, 400)
+    card.supplyStatus = Label(card, "", 16, -238, 400)
     card.supplyStatus:SetHeight(16)
 
 
@@ -886,6 +916,37 @@ local function CreateCard()
 end
 
 --- Paint chips only from protocol-backed state; clicks never repaint optimistically.
+--- Why each unusable chip is unusable, grouped by reason so the card speaks one sentence
+--- instead of repeating a flag five times. Two buckets: orders this companion cannot use at all,
+--- and answers the server has not sent yet.
+local function WhySentences(card)
+    local order, byReason = {}, {}
+    for _, chip in ipairs(card.chips) do
+        local _, _, _, _, available, _, reason, keepValue = OrderState(card, chip.rowId)
+        if reason then
+            local bucket = "wait|"
+            if available then bucket = "advise|"
+            elseif keepValue then bucket = "cannot|" end
+            local key = bucket .. reason
+            if not byReason[key] then
+                byReason[key] = { reason = reason, labels = {}, bucket = bucket }
+                order[#order + 1] = key
+            end
+            table.insert(byReason[key].labels, chip.rowLabel)
+        end
+    end
+
+    local cannot, waiting, advise = {}, {}, {}
+    for _, key in ipairs(order) do
+        local group = byReason[key]
+        local sentence = table.concat(group.labels, ", ") .. " - " .. group.reason
+        if group.bucket == "cannot|" then table.insert(cannot, sentence)
+        elseif group.bucket == "advise|" then table.insert(advise, sentence)
+        else table.insert(waiting, sentence) end
+    end
+    return table.concat(cannot, "; "), table.concat(waiting, "; "), table.concat(advise, "; ")
+end
+
 UpdateChips = function(card)
     local companion = card.companion
     if not (companion and card.chips) then return end
@@ -894,38 +955,40 @@ UpdateChips = function(card)
         local value, inherited, _, _, available, effective, reason, keepValue =
             OrderState(card, chip.rowId)
 
-        -- Three states, and each one says which it is:
-        --   usable            - the answer, in gold (own) or grey (the realm's, tagged)
-        --   cannot apply here - the answer stays visible, the label line carries "n/a" in amber
-        --   nothing to show   - the value line names the line the card is waiting for
-        local text, tone, flag = nil, 0.45, nil
+        -- Two states per chip, and no flag text on it:
+        --   usable   - the answer, gold when it is the companion's own, grey when inherited
+        --   unusable - the answer stays visible but dim, "releasing" when nothing is in force,
+        --              and the strip under the rows says which and why
+        local text, tone = nil, 0.45
         if not available then
-            if keepValue then text, flag = effective or value, "n/a" end
-            text = text or reason or "not available"
+            text = (keepValue and (effective or value)) or reason or "not available"
         elseif card.rowsFrozen then
-            text, tone = "releasing", 0.45
+            text, tone = "releasing", 0.40
         else
             text = effective or value
             tone = inherited and 0.66 or 1.0
             if card.rowsStale then tone = tone * 0.78 end
-            -- usable, but the class cannot honour what is stored (a priest left on tank):
-            -- the value stays, the label line flags it, and one click moves it somewhere real
-            if reason then flag = "n/a" end
         end
 
-        local caption = chip.rowLabel
-        if flag then caption = caption .. "  " .. COL_WARN .. flag .. COL_RESET
-        elseif available and inherited and not card.rowsFrozen then
-            caption = caption .. "  " .. COL_TAG .. "realm" .. COL_RESET
-        end
-        chip.caption:SetText(caption)
+        chip.caption:SetText(chip.rowLabel)
+        chip.tag:SetText(available and inherited and not card.rowsFrozen and "realm" or "")
         chip.value:SetText(text)
-        if keepValue and reason and not available then
-            chip.value:SetTextColor(0.52, 0.52, 0.56)
-        else
-            chip.value:SetTextColor(tone, tone == 1.0 and 0.82 or tone, tone == 1.0 and 0.30 or (tone + 0.04))
-        end
+        chip.value:SetTextColor(tone, tone == 1.0 and 0.82 or tone, tone == 1.0 and 0.30 or (tone + 0.04))
         EnableButton(chip, available and not card.rowsFrozen)
+    end
+
+    if card.whyText then
+        local cannot, waiting, advise = WhySentences(card)
+        local parts = {}
+        if card.rowsFrozen then
+            parts[#parts + 1] = "Releasing - no order is in force until the server confirms."
+        elseif card.rowsStale then
+            parts[#parts + 1] = "Showing the last answer the server sent - press Refresh to ask again."
+        end
+        if advise ~= "" then parts[#parts + 1] = "One click fixes: " .. advise .. "." end
+        if cannot ~= "" then parts[#parts + 1] = "Not for this companion: " .. cannot .. "." end
+        if waiting ~= "" then parts[#parts + 1] = "Waiting on the server: " .. waiting .. "." end
+        card.whyText:SetText(COL_MUTED .. table.concat(parts, "  ") .. COL_RESET)
     end
 end
 

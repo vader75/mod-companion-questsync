@@ -316,7 +316,21 @@ def main() -> int:
             for _, chip in ipairs(card2.chips) do byId[chip.rowId] = chip end
 
             assert(byId.role.value:GetText() == "tank", tostring(byId.role.value:GetText()))
-            assert(byId.role.caption:GetText():find("n/a", 1, true), byId.role.caption:GetText())
+            assert(byId.role.caption:GetText() == "Role", byId.role.caption:GetText())
+            local why = card2.whyText:GetText()
+            -- an unfit role is an advisory, not a refusal: it is fixable in one click
+            assert(why:find("One click fixes: Role - no tank tree for a Priest", 1, true), why)
+
+            -- and a role the class CAN carry must produce no sentence at all. `fits and nil or text`
+            -- always yields text in Lua, which is how every valid role got flagged n/a in 2.15.0.
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Vesna=auto")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics realm=On,Off,Free|Vesna=012")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt realm=On,30|Vesna=0,30,0")
+            G.Refresh()
+            why = card2.whyText:GetText()
+            assert(not why:find("Role -", 1, true), "a valid role was flagged: " .. why)
+            assert(byId.role.enabled and byId.role.value:GetText() == "auto", byId.role.value:GetText())
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Vesna=tank")
             assert(byId.role.enabled, "a role the player can move off must stay clickable")
             local before = #CHAT_COMMANDS
             byId.role:GetScript("OnClick")(byId.role, "LeftButton")
@@ -325,10 +339,26 @@ def main() -> int:
             assert(#CHAT_COMMANDS == before + 1)
 
             assert(byId.gap.enabled == false, "gap closers offered to a priest")
-            assert(byId.gap.caption:GetText():find("n/a", 1, true), byId.gap.caption:GetText())
-            assert(byId.gap.value:GetText() == "Off", byId.gap.value:GetText())
+            assert(byId.gap.caption:GetText() == "Gap Closers", byId.gap.caption:GetText())
+            assert(byId.gap.value:GetText() == "Off", "a chip that cannot apply keeps its answer: " .. byId.gap.value:GetText())
             assert(byId.tank.enabled == false and byId.flank.enabled == false)
-            assert(byId.tank.caption:GetText():find("n/a", 1, true), byId.tank.caption:GetText())
+            -- one sentence names the inert chips and the reason, and a chip's own label carries no
+            -- flag at all - that was the part that made the row unreadable
+            assert(why:find("Gap Closers", 1, true) and why:find("Charge", 1, true), why)
+            assert(why:find("Tank First", 1, true) and why:find("Guard Flanks", 1, true), why)
+            assert(not byId.tank.caption:GetText():find("n/a", 1, true), byId.tank.caption:GetText())
+
+            -- dependencies, not just class gates: reach is a property of a hunt, so with Hunt off
+            -- it is inert; tank-first is only read for a tank or auto role.
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt realm=On,30|Vesna=1,30,0")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Vesna=healer")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics realm=On,Off,Free|Vesna=012")
+            G.Refresh()
+            assert(byId.reach.enabled == false, "reach is set while the hunt is off")
+            assert(byId.reach.value:GetText() == "30y", byId.reach.value:GetText())
+            assert(card2.whyText:GetText():find("hunt is off", 1, true), card2.whyText:GetText())
+            assert(byId.tank.enabled == false, "tank first set for a healer")
+            assert(card2.whyText:GetText():find("tank or auto role only", 1, true), card2.whyText:GetText())
             assert(byId.engage.enabled, "engage greyed out for a priest")
             -- options and hunt are class-independent and stay usable
             assert(byId.mail.enabled and byId.hunt.enabled)

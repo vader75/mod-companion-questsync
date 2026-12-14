@@ -145,7 +145,10 @@ class QuestHuntSurface(unittest.TestCase):
         self.assertIn('G.Run(".companionsync hunt " .. name .. " " .. choice)', UI)
         self.assertIn('G.Run(".companionsync hunt reach " .. name .. " " .. nextReach)', UI)
         self.assertIn('local text = hunt.mode == 1 and "Off" or hunt.mode == 2 and "On" or "Default"', UI)
-        self.assertIn('return (stored == 0 and "Realm" or (stored .. "y"))', UI)
+        self.assertIn('local text = (stored == 0 and "Realm" or (stored .. "y"))', UI)
+        # reach depends on the hunt: with Hunt off the lever is inert, not offered
+        self.assertIn('if hunt.mode == 1 then', UI)
+        self.assertIn('"hunt is off"', UI)
 
     def test_the_line_carries_the_realm_mode_and_reach(self):
         # "Hunt: Default" and "Hunt reach: Realm" would otherwise be two words with nothing behind

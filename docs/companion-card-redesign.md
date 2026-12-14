@@ -8,25 +8,31 @@ five-second per-companion lock.
 
 ## What a chip can say
 
-Four states, each distinguishable without hovering:
+A chip shows two lines and nothing else: the name in 10px, the answer at 12px underneath. It is
+either usable or it is not, and **the reason lives in one sentence under the rows**, not in a flag
+on every chip:
 
-| State | Value line | Label line | Colour | Click |
-| --- | --- | --- | --- | --- |
-| Usable, the companion's own answer | the value (`On`, `tank`, `40y`) | label | gold | sends the next step |
-| Usable, inheriting the realm's answer | the realm's value | label + `realm` tag | grey | sends the next step |
-| Cannot apply to this companion | the stored value | label + `n/a` | dim | disabled; the tooltip names the reason |
-| Nothing to show yet | `waiting for the <x> line` | label | dim | disabled until the server sends it |
+| State | Value line | Colour | Click |
+| --- | --- | --- | --- |
+| Usable, the companion's own answer | the value (`On`, `tank`, `40y`) | gold | sends the next step |
+| Usable, inheriting the realm's answer | the realm's value, `realm` at the chip's right edge | grey | sends the next step |
+| Not usable here | the answer stays visible | dim | disabled |
+| Nothing yet | `waiting for the <x> line` | dim | disabled until the server sends it |
 
-Two card-level states sit on top of those:
+Under the two rows sits the signpost, at most two lines:
 
-- **releasing** - the companion is being released, so no answer is in force; every chip reads
-  `releasing` and is disabled.
-- **stale roster** - the values are old, not wrong. They stay readable, dimmed, and the header
-  says `Last seen`; nothing is overwritten with "out of date".
+- `One click fixes: Role - no tank tree for a Priest.` - a chip that works but is in the wrong
+  state for this companion.
+- `Not for this companion: Tank First, Guard Flanks - melee only; Gap Closers - a warrior's
+  Charge only.` - chips this class can never use, **grouped by reason**, so three dead levers cost
+  one clause, not three flags.
+- `Waiting on the server: Hunt, Reach - waiting for the hunt line.` - answers that have not
+  arrived.
+- `Releasing - no order is in force until the server confirms.` / `Showing the last answer the
+  server sent - press Refresh to ask again.`
 
-`n/a` exists because "greyed out" alone is a puzzle: a priest cannot tank, a warrior cannot heal,
-a caster has no Charge and no flanks. The chip says so on its own label line, in amber, and
-repeats the sentence in the tooltip.
+Hovering any chip still gives that chip's own sentence. Chips are not flagged, coloured amber or
+explained one by one: a row of `n/a` marks was the confusing part.
 
 ## The role ladder is per class
 
@@ -76,21 +82,24 @@ Row two, **HOW IT BEHAVES**:
 | Gap Closers | `.companionsync tactics <name> gap <default\|off\|safe>` | Default → Off → When safe → Default | `Tactics` |
 | Guard Flanks | `.companionsync tactics <name> flank <default\|off\|on>` | Default → Off → On → Default | `Tactics` |
 
-## When a chip is not offered
+## What gates a chip
 
-| Chip | Gate | Reason shown |
+| Chip | Depends on | Reason in the signpost |
 | --- | --- | --- |
-| Role | `Roles` line arrived | `waiting for the roles line` |
-| Role | inside the five-second lock | `the last change is settling` |
-| Hunt, Reach | `Hunt` line arrived | `waiting for the hunt line` |
-| Hand-in, Mail, Craft, Whispers, Formation | `Options` line arrived (needs `sql/companion-options.sql`) | `the server has no options migration` |
-| Engage | `Roles` line arrived - a missing `/policy` segment means auto | `waiting for the roles line` |
-| Tank First, Guard Flanks | the class swings in melee (the server gates both on `PlayerbotAI::IsMelee`) | `only a class that swings leads the pull` / `... guards a flank` |
-| Gap Closers | warrior - the spell family is Charge and its ranks | `gap closers are a warrior's Charge` |
+| Role | the `Roles` line | `waiting for the roles line` |
+| Role | five seconds since the last change | `the last change is settling` |
+| Role | the class's ladder | `no tank tree for a Priest` (advisory - one click fixes it) |
+| Hunt | the `Hunt` line | `waiting for the hunt line` |
+| Reach | the `Hunt` line **and Hunt not being off** - a radius only shapes a hunt | `hunt is off` |
+| Hand-in, Mail, Craft, Whispers, Formation | the `Options` line (`sql/companion-options.sql`) | `no options migration` |
+| Engage | the `Roles` line - a missing `/policy` segment means auto | `waiting for the roles line` |
+| Tank First | a melee class (`PlayerbotAI::IsMelee`) and a tank or auto role - the server reads it nowhere else | `melee only` / `tank or auto role only` |
+| Guard Flanks | a melee class | `melee only` |
+| Gap Closers | warrior - the spell family is Charge and its ranks | `a warrior's Charge only` |
 
 The `Roles` line carries no `/policy` segment for a companion that was never given one, and that
 absence *is* auto. Reading it as "unknown" greyed the Engage chip out for every untouched
-companion; the parser now defaults to `auto`.
+companion.
 
 ## Deliberately not on the card
 
@@ -111,7 +120,7 @@ tabs keep their state dots; the six chips in each row fit inside the 616px padde
 | Contract | Pinned by |
 | --- | --- |
 | Twelve chips in two rows inside the card; nothing overlaps | `test_layout_contract.py` |
-| Per-class ladders, the unfit-role `n/a` flag, the `Roles` line shape | `test_roles_contract.py` |
+| Per-class ladders, the unfit-role advisory, the `Roles` line shape, and no `fits and nil or text` trap | `test_roles_contract.py` |
 | Gap-closer and tank-first gates as the server applies them | `test_combat_tactics_contract.py` |
 | Hunt/Reach realm row and legacy fallback | `test_quest_hunt_contract.py` |
-| Exact command per click, repaint from payload, class-gated chips disabled with their value still shown, a priest's Role stepping to `healer` | `lua_sandbox.py` |
+| Exact command per click, repaint from payload, gated chips disabled with their answer still visible, the signpost sentence naming them, a valid role producing no sentence at all, a priest's Role stepping to `healer` | `lua_sandbox.py` |

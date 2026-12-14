@@ -245,8 +245,12 @@ class AddonContract(unittest.TestCase):
         self.assertIn('local nextRole = NextInOrder(roleList, RoleFitsClass(card.companion, current) and current or roleList[1])', UI)
 
     def test_a_stored_role_the_class_cannot_carry_is_flagged_not_hidden(self):
-        self.assertIn('or ("no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class"))', UI)
-        self.assertIn('if reason then flag = "n/a" end', UI)
+        # the value stays (it is what the companion is on); the sentence under the rows says why
+        self.assertIn('why = "no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class")', UI)
+        self.assertIn('if advise ~= "" then parts[#parts + 1] = "One click fixes: " .. advise .. "." end', UI)
+        # `fits and nil or text` is always text in Lua - that flagged every valid role as n/a
+        self.assertNotIn('and nil\n            or ("no "', UI)
+        self.assertIn('local why\n        if not RoleFitsClass(companion, current) then', UI)
 
     def test_role_notes_do_not_replace_the_stored_answer(self):
         self.assertIn('G.RoleNotes[name] = true', CORE)
