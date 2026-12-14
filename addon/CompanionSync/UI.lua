@@ -33,6 +33,7 @@ local raceDropdown, classDropdown, nameBox, stockLabel, serverLine, createButton
 local pick = { race = 1, class = 5 }
 local supplyPopup, supplyScope, supplyChoice, supplyOpen, supplyOffset
 local SUPPLY_VISIBLE = 8
+local optionsPopup, optionsScope, UpdateOptionsButton
 
 local function InitDB()
     -- an install from before the rename keeps its window position
@@ -77,7 +78,8 @@ local function Button(parent, label, width, onClick, tooltip, primary)
 
         if tooltip then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(tooltip, 1, 1, 1, true)
+            if type(tooltip) == "function" then tooltip(self)
+            else GameTooltip:AddLine(tooltip, 1, 1, 1, true) end
             GameTooltip:Show()
         end
     end)
@@ -659,7 +661,123 @@ local function CreateCard()
     card.releaseButton:SetPoint("BOTTOMRIGHT", -78, -12)
     card.releaseButton:GetFontString():SetTextColor(1, 0.6, 0.6)
 
+    -- The answers that are this companion's alone. The panel stays shut until it is asked for:
+    -- the card is full, and these are the switches a player sets once and then forgets, not the
+    -- ones pressed mid-fight.
+    card.optionsButton = Button(card, "Options", 150, function()
+        optionsScope = optionsScope == card.companion.name and nil or card.companion.name
+        UpdateOptionsButton(card)
+    end, "This companion's own answers - whispers, hand-in, quiet craft, town trades, mail and " ..
+        "formation. Hover a row to see what it does now and what Default would do.", false)
+    card.optionsButton:SetPoint("TOPLEFT", 298, -194)
+
     return card
+end
+
+-- ---------------------------------------------------------------------------
+-- options panel
+-- ---------------------------------------------------------------------------
+
+local function CreateOptionsPopup()
+    optionsPopup = CreateFrame("Frame", nil, frame)
+    optionsPopup:SetFrameStrata("FULLSCREEN_DIALOG")
+    optionsPopup:SetClampedToScreen(true)
+    optionsPopup:SetWidth(430)
+    optionsPopup:EnableMouse(true)
+    local menuSkin = Chrome("SkinMenuBackground")
+    if menuSkin then
+        menuSkin(optionsPopup, "bg")
+    else
+        optionsPopup:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
+        })
+        optionsPopup:SetBackdropColor(0.07, 0.07, 0.08, 1)
+    end
+
+    optionsPopup.rows = {}
+    for i, row in ipairs(G.OptionRows) do
+        local button = Button(optionsPopup, "", 418, function(self)
+            local companion, row = self.companion, self.row
+            if not companion or not row then return end
+            local choice = G.OptionNext(row, companion)
+            G.Run(".companionsync options " .. companion .. " " .. row.key .. " " .. choice.word)
+        end, function(self)
+            local companion, row = self.companion, self.row
+            if not companion or not row then return end
+
+            GameTooltip:AddLine(row.label .. " - " .. companion, 1, 0.85, 0.4)
+            GameTooltip:AddLine(row.about, 0.85, 0.85, 0.85, true)
+
+            local value, inherited = G.OptionState(companion, row)
+            local label = G.OptionLabel(row, value)
+            local realm = inherited and G.OptionRealmLabel(row) or nil
+            if inherited then
+                GameTooltip:AddLine("Now: " .. label .. (realm and (" - the realm runs " .. realm) or ""),
+                                    0.6, 0.85, 1, true)
+            else
+                GameTooltip:AddLine("Now: " .. label .. " - set on this companion.", 0.6, 0.85, 1, true)
+            end
+
+            GameTooltip:AddLine("Click: " .. G.OptionNext(row, companion).label .. ".", 0.85, 0.82, 0.6)
+            GameTooltip:AddLine("This changes " .. companion .. " alone; the realm default is untouched.",
+                                0.55, 0.55, 0.58, true)
+        end, false)
+        button.row = row
+        local text = button:GetFontString()
+        text:SetJustifyH("LEFT")
+        text:SetWidth(402)
+        text:SetHeight(14)
+        button:SetPoint("TOPLEFT", 6, -8 - (i - 1) * 24)
+        optionsPopup.rows[i] = button
+    end
+
+    optionsPopup.foot = optionsPopup:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    optionsPopup.foot:SetPoint("BOTTOMLEFT", 8, 8)
+    Wrap(optionsPopup.foot, 404)
+    optionsPopup.foot:SetText(COL_MUTED .. "Default follows the realm for this companion." .. COL_RESET)
+    optionsPopup:SetHeight(#G.OptionRows * 24 + 36)
+    optionsPopup:Hide()
+end
+
+--- Paint the card's Options button, and the rows themselves when its panel is open.
+---
+--- Nothing here is optimistic: every row is drawn from the last "Options" line the server sent,
+--- so a click that fails to store shows the value the module will actually use on its next pass.
+UpdateOptionsButton = function(card)
+    if not (card and card.optionsButton) then return end
+
+    local companion = card.companion
+    local name = companion and companion.name
+    local overrides = name and G.OptionOverrides(name) or 0
+    local unavailable = not name or G.OptionsAvailable == false
+
+    card.optionsButton:SetText(overrides > 0 and ("Options \194\183" .. overrides) or "Options")
+    local tint = card.optionsButton:GetFontString()
+    if overrides > 0 then tint:SetTextColor(1.0, 0.82, 0.30)
+    else tint:SetTextColor(0.62, 0.62, 0.66) end
+    EnableButton(card.optionsButton, not unavailable)
+
+    if not optionsPopup then CreateOptionsPopup() end
+    if unavailable or optionsScope ~= name or not card:IsShown() then
+        optionsPopup:Hide()
+        return
+    end
+
+    for _, button in ipairs(optionsPopup.rows) do
+        local row = button.row
+        button.companion = name
+
+        local value, inherited = G.OptionState(name, row)
+        local realm = inherited and G.OptionRealmLabel(row) or nil
+        button:SetText((inherited and COL_MUTED or "|cffffffff") .. row.label .. ": " ..
+            G.OptionLabel(row, value) .. COL_RESET ..
+            (realm and ("  " .. COL_MUTED .. "realm " .. realm .. COL_RESET) or ""))
+    end
+
+    optionsPopup:ClearAllPoints()
+    optionsPopup:SetPoint("TOPLEFT", card.optionsButton, "BOTTOMLEFT", 0, -2)
+    optionsPopup:Show()
 end
 
 local function LayoutWindow(count)
@@ -1130,6 +1248,10 @@ function G.Refresh()
                 EnableButton(card.huntReachButton, hunt ~= nil and not stale and not state.releasing)
             end
 
+            if card.optionsButton then
+                UpdateOptionsButton(card)
+            end
+
             if card.roleButton and UpdateRoleRow then
                 -- a pending choice that the server has already stored is no longer pending
                 if card.rolePending and card.rolePending == ((G.Roles and G.Roles[companion.name]) or "auto") then
@@ -1202,6 +1324,9 @@ local function CreateWindow()
     frame:SetScript("OnHide", function()
         G.SetSupplyCompanion(nil)
         RefreshSupply()
+        -- the options flyout is a sibling, not a child: hiding the window must take it too
+        optionsScope = nil
+        if optionsPopup then optionsPopup:Hide() end
     end)
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", function(self)

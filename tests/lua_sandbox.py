@@ -154,6 +154,49 @@ def main() -> int:
             assert(next(G_SHARED.QuestHunt) == nil and G_SHARED.QuestHuntAvailable == false)
         """)
         print("PASS  quest hunt payloads applied, unavailable is not a list")
+        # The Options line carries the realm's own values beside each companion's digits, so a
+        # row can say "Default - the realm runs Every refusal" without guessing at it. A digit
+        # of 0 is inheritance; anything else is that companion's own answer.
+        lua.execute("""
+            local event = CORE_SYSTEM_EVENT
+            local G = G_SHARED
+            event(nil, "CHAT_MSG_SYSTEM",
+                  "CSYNC|Options realm=2,1,1,1,0|Angren=0,0,2,0,1,loose|Bryn=0,0,0,1,0,-")
+            assert(G.OptionsAvailable == true)
+            assert(G.OptionsRealm.whispers == 2 and G.OptionsRealm.handin == 1)
+            assert(G.OptionsRealm.produce == 1 and G.OptionsRealm.mail == 0)
+
+            local whispers, handin = G.OptionRows[1], G.OptionRows[2]
+            local produce, formation = G.OptionRows[3], G.OptionRows[6]
+
+            local value, inherited = G.OptionState("Angren", whispers)
+            assert(value == nil and inherited == true)
+            assert(G.OptionLabel(whispers, value) == "Default")
+            assert(G.OptionRealmLabel(whispers) == "Every refusal")
+            assert(G.OptionRealmLabel(handin) == "Native")
+
+            local digit, own = G.OptionState("Angren", produce)
+            assert(digit == 2 and own == false and G.OptionLabel(produce, digit) == "On")
+            local mail = G.OptionRows[5]
+            assert(G.OptionState("Angren", mail) == 1)
+            assert(G.OptionRealmLabel(mail) == "Off")
+
+            local preset, presetOwn = G.OptionState("Angren", formation)
+            assert(preset == "loose" and presetOwn == false)
+            local brynPreset, brynInherited = G.OptionState("Bryn", formation)
+            assert(brynPreset == nil and brynInherited == true)
+
+            -- the cycle runs through the table and wraps back to Default
+            assert(G.OptionNext(handin, "Bryn").word == "native")
+            assert(G.OptionNext(formation, "Angren").word == "spread")
+            assert(G.OptionNext(produce, "Angren").word == "off")
+            assert(G.OptionNext(whispers, "Bryn").word == "quiet")
+            assert(G.OptionOverrides("Angren") == 3 and G.OptionOverrides("Bryn") == 1)
+
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Options unavailable")
+            assert(G.OptionsAvailable == false and next(G.Options) == nil)
+        """)
+        print("PASS  options payload applied, every Default names the realm value")
         return 0
     print("FAIL  the addon loads but does not finish registering")
     return 1

@@ -12,6 +12,11 @@
 -- Sync capabilities 1 <heartbeat seconds> <pool enabled 0/1> describes snapshots only.
 -- Delivery receipts 1 separately advertises confirmed inventory delivery.
 --
+--   Options realm=2,1,1,1,0|Vorrin=0,0,3,0,1,loose
+--                the realm's own whispers,handin,produce,trade,mail first, then each
+--                companion's stored digits (0 = inherit) and its formation preset or -.
+--                Without the realm row a Default could not name what it inherits.
+--
 -- Flags: o in world, g in your party, s same level as you, b behind (you carry a quest
 -- it has not got).
 
@@ -637,6 +642,45 @@ listener:SetScript("OnEvent", function(_, event, message)
         if G.OnCompanionsChanged then G.OnCompanionsChanged() end
         return
     end
+    local options = text:match("^Options (.*)$")
+    if options then
+        -- The Options panel. Digits are the companion's own answers, 0 = inherit, otherwise the
+        -- realm's own value + 1; `realm=` is what every 0 resolves to, which is how the card can
+        -- name the value behind a Default instead of assuming one.
+        --
+        --   Options realm=2,1,1,1,0|Vorrin=0,0,3,0,1,loose
+        --           realm: whispers,handin,produce,trade,mail (the config's own values)
+        --           companion: the same five digits as stored, then a formation preset or -
+        G.Options, G.OptionsRealm, G.OptionsAvailable = {}, nil, options ~= "unavailable"
+        if G.OptionsAvailable then
+            for pair in options:gmatch("[^|]+") do
+                local name, rest = pair:match("^(.-)=(.+)$")
+                if name == "realm" then
+                    local whispers, handin, produce, trade, mail =
+                        rest:match("^(%d+),(%d+),(%d+),(%d+),(%d+)$")
+                    if whispers then
+                        G.OptionsRealm = {
+                            whispers = tonumber(whispers), handin = tonumber(handin),
+                            produce = tonumber(produce), trade = tonumber(trade), mail = tonumber(mail),
+                        }
+                    end
+                elseif name and name ~= "none" then
+                    local whispers, handin, produce, trade, mail, preset =
+                        rest:match("^(%d+),(%d+),(%d+),(%d+),(%d+),([%w%-]+)$")
+                    if whispers then
+                        G.Options[name] = {
+                            whispers = tonumber(whispers), handin = tonumber(handin),
+                            produce = tonumber(produce), trade = tonumber(trade), mail = tonumber(mail),
+                            formation = preset ~= "-" and preset or nil,
+                        }
+                    end
+                end
+            end
+        end
+        ProtocolActivity()
+        if G.OnCompanionsChanged then G.OnCompanionsChanged() end
+        return
+    end
     local roles = text:match("^Roles (.*)$")
     if roles then
         G.Roles, G.RoleNotes, G.Engage, G.Quiet, G.RoleLockAt = {}, {}, {}, {}, {}
@@ -717,9 +761,144 @@ listener:SetScript("OnEvent", function(_, event, message)
 end)
 
 -- ---------------------------------------------------------------------------
--- commands
+-- per-companion options
 -- ---------------------------------------------------------------------------
 
+-- One row per switch on the Options panel, in panel order. `values` is the click order and
+-- `word` is what the server accepts; `digit` is what it stores (0 = inherit, otherwise the
+-- config's own value + 1), so the label for a stored value is read out of this table rather
+-- than recomputed here.
+G.OptionRows = {
+    {
+        key = "whispers", label = "Whispers", kind = "levels",
+        about = "How much it says about quests it could not take. Repeats are suppressed per " ..
+                "quest, so this is the level of detail, not a spam switch.",
+        values = {
+            { word = "default",    digit = 0, label = "Default" },
+            { word = "quiet",      digit = 1, label = "Quiet" },
+            { word = "structural", digit = 2, label = "Class locks" },
+            { word = "every",      digit = 3, label = "Every refusal" },
+        },
+        realm = { [0] = "Quiet", [1] = "Class locks", [2] = "Every refusal" },
+    },
+    {
+        key = "handin", label = "Hand-in", kind = "levels",
+        about = "Whether it turns a finished quest in by itself when it is standing at the " ..
+                "ender, and whether it asks you to lead it there when it is not.",
+        values = {
+            { word = "default",  digit = 0, label = "Default" },
+            { word = "native",   digit = 2, label = "Native" },
+            { word = "reminder", digit = 3, label = "Reminder" },
+            { word = "off",      digit = 1, label = "Off" },
+        },
+        realm = { [0] = "Off", [1] = "Native", [2] = "Reminder" },
+    },
+    {
+        key = "produce", label = "Quiet craft", kind = "switch",
+        about = "Its own crafting runs on a timer and turns gathered reagents into products " ..
+                "without being asked. Off leaves the Produce button as the only way.",
+        values = {
+            { word = "default", digit = 0, label = "Default" },
+            { word = "on",      digit = 2, label = "On" },
+            { word = "off",     digit = 1, label = "Off" },
+        },
+    },
+    {
+        key = "trade", label = "Town trades", kind = "switch",
+        about = "Beside you at a town stop it may open a trade with clear upgrades or the " ..
+                "supplies you asked for. You still accept every trade yourself.",
+        values = {
+            { word = "default", digit = 0, label = "Default" },
+            { word = "on",      digit = 2, label = "On" },
+            { word = "off",     digit = 1, label = "Off" },
+        },
+    },
+    {
+        key = "mail", label = "Mail home", kind = "switch",
+        about = "At a reachable mailbox it may post a parcel of curated upgrades, or the " ..
+                "supplies you asked for, when it cannot hand them over in person.",
+        values = {
+            { word = "default", digit = 0, label = "Default" },
+            { word = "on",      digit = 2, label = "On" },
+            { word = "off",     digit = 1, label = "Off" },
+        },
+    },
+    {
+        key = "formation", label = "Formation", kind = "preset",
+        about = "Where it holds when nothing is happening. Default follows the preset row in " ..
+                "this window's header, which every companion shares.",
+        values = {
+            { word = "default", label = "Default" },
+            { word = "auto",    label = "Auto" },
+            { word = "close",   label = "Close" },
+            { word = "tight",   label = "Tight" },
+            { word = "loose",   label = "Loose" },
+            { word = "spread",  label = "Spread" },
+            { word = "lead",    label = "Lead" },
+            { word = "off",     label = "Off" },
+        },
+    },
+}
+
+--- What this companion stores for a row: the value, and whether it is inherited.
+--- A preset row stores a name, every other row a digit, and a digit of 0 means "inherit".
+function G.OptionState(name, row)
+    local own = G.Options and G.Options[name]
+    if row.kind == "preset" then
+        if own and own.formation then return own.formation, false end
+        return nil, true
+    end
+    local digit = own and own[row.key]
+    if digit and digit > 0 then return digit, false end
+    return nil, true
+end
+
+--- The label for a stored value, or "Default" when it inherits.
+function G.OptionLabel(row, value)
+    if value == nil then return "Default" end
+    for _, choice in ipairs(row.values) do
+        if row.kind == "preset" and choice.word == value then return choice.label end
+        if row.kind ~= "preset" and choice.digit == value then return choice.label end
+    end
+    return "Default"
+end
+
+--- What the realm's own setting is called, so a Default can name the value behind it.
+function G.OptionRealmLabel(row)
+    if row.kind == "preset" then return G.Formation or "auto" end
+    local realm = G.OptionsRealm and G.OptionsRealm[row.key]
+    if realm == nil then return nil end
+    if row.kind == "switch" then return realm == 1 and "On" or "Off" end
+    return row.realm and row.realm[realm] or nil
+end
+
+--- The next choice in the row's cycle, wrapping back round to Default.
+function G.OptionNext(row, name)
+    local value = G.OptionState(name, row)
+    if value == nil then value = row.kind == "preset" and "default" or 0 end
+    for index, choice in ipairs(row.values) do
+        local matches
+        if row.kind == "preset" then matches = choice.word == value
+        else matches = choice.digit == value end
+        if matches then return row.values[index % #row.values + 1] end
+    end
+    return row.values[1]
+end
+
+--- How many of this companion's answers differ from what the realm would have done.
+function G.OptionOverrides(name)
+    local own = G.Options and G.Options[name]
+    if not own then return 0 end
+    local count = own.formation and 1 or 0
+    for _, row in ipairs(G.OptionRows) do
+        if row.kind ~= "preset" and (own[row.key] or 0) > 0 then count = count + 1 end
+    end
+    return count
+end
+
+-- ---------------------------------------------------------------------------
+-- commands
+-- ---------------------------------------------------------------------------
 function G.Run(command)
     if not command or command == "" then return false end
 
