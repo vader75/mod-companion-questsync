@@ -368,6 +368,7 @@ def main() -> int:
             assert(byId.role.enabled, "a role the player can move off must stay clickable")
             -- A role cannot be applied on the spot, so the chip opens the class's own ladder instead
             -- of cycling blind: one click, every answer it can carry visible, the current one marked.
+            local roleChipOpen = byId.role
             local before = #CHAT_COMMANDS
             byId.role:GetScript("OnClick")(byId.role, "LeftButton")
             assert(#CHAT_COMMANDS == before, "opening the role list must not send anything")
@@ -388,12 +389,23 @@ def main() -> int:
             offered.tank:GetScript("OnClick")(offered.tank, "LeftButton")
             assert(#CHAT_COMMANDS == quiet, "clicking the greyed role sent it anyway")
 
-            -- clicking the row it should have offered sends exactly that role, once
-            offered.healer:GetScript("OnClick")(offered.healer, "LeftButton")
-            assert(CHAT_COMMANDS[#CHAT_COMMANDS] == ".companionsync role Vesna healer",
-                   tostring(CHAT_COMMANDS[#CHAT_COMMANDS]))
-            assert(#CHAT_COMMANDS == before + 1)
-            assert(not menu:IsShown(), "the role list stayed open after a choice")
+            -- every row sends exactly itself, once. A queued change has no business stepping, so
+            -- each answer the list shows must be the answer the server is asked for.
+            for _, role in ipairs({ "auto", "healer", "dps", "support" }) do
+                G.RoleLockAt = {}          -- a choice holds the chip for 5s; the next pick clears it
+                roleChipOpen:GetScript("OnClick")(roleChipOpen, "LeftButton")
+                local row = nil
+                for _, candidate in ipairs(menu.rows) do
+                    if candidate:IsShown() and candidate.slotRole == role then row = candidate end
+                end
+                assert(row, "the priest was not offered " .. role)
+                local sent = #CHAT_COMMANDS
+                row:GetScript("OnClick")(row, "LeftButton")
+                assert(#CHAT_COMMANDS == sent + 1, role .. " sent nothing")
+                assert(CHAT_COMMANDS[#CHAT_COMMANDS] == ".companionsync role Vesna " .. role,
+                       role .. " sent " .. tostring(CHAT_COMMANDS[#CHAT_COMMANDS]))
+                assert(not menu:IsShown(), "the role list stayed open after choosing " .. role)
+            end
 
             assert(byId.gap.enabled == false, "gap closers offered to a priest")
             assert(byId.gap.caption:GetText() == "Gap Closers", byId.gap.caption:GetText())
