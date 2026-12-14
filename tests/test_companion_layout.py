@@ -105,6 +105,7 @@ class CompanionLayout(unittest.TestCase):
         self.click('Collect delivery')
         self.assertEqual(self.requests[len(self.requests)], '.companionsync delivery collect Drodan')
         self.roster('2: Drodan,5,1,14,1,ogs,8|Mirdan,7,11,14,8,ogs,10')
+        self.click("\u2026")                          # Train lives behind the card's more menu now
         self.click('Train')
         self.assertEqual(self.requests[len(self.requests)], '.companionsync learn Drodan')
         self.roster('1: Mirdan,7,11,14,8,ogs,10')

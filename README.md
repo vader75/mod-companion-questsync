@@ -15,7 +15,7 @@ A general-purpose companion and quest-sync module for any **AzerothCore 3.3.5a**
 3. Accept a quest and play normally. The selected companion's **Quests** section shows their active quest count. Use **Group quests** for a comparison or **Map** for locations. With CompanionPins enabled, hover a green `!` for objective details or a gold `?` for a ready hand-in. These markers are separate from your own quest markers. Bring the companion within interaction range of the actual NPC or object to turn in; a location hint alone does not mean the giver is usable.
 4. Use **Dismiss** to send a companion away without giving it up. **Untrack** pauses tracking but keeps ownership and the occupied roster slot. **Release** requests retirement: it does not wipe the character, free its name, or make it available to other players. An operator must finish retirement offline to free the slot.
 
-Both addons are optional: the module can be used with in-game commands alone. Use the addons from the same checkout as the server module where possible. The checked-in versions are CompanionSync **2.12.0** and CompanionPins **1.2.3**; the [CompanionSync TOC](addon/CompanionSync/CompanionSync.toc) and [CompanionPins TOC](addon/CompanionPins/CompanionPins.toc) are the version sources. DragonUI is optional; see the [CompanionSync guide](addon/CompanionSync/README.md) and [CompanionPins guide](addon/CompanionPins/README.md).
+Both addons are optional: the module can be used with in-game commands alone. Use the addons from the same checkout as the server module where possible. The checked-in versions are CompanionSync **2.13.0** and CompanionPins **1.2.3**; the [CompanionSync TOC](addon/CompanionSync/CompanionSync.toc) and [CompanionPins TOC](addon/CompanionPins/CompanionPins.toc) are the version sources. DragonUI is optional; see the [CompanionSync guide](addon/CompanionSync/README.md) and [CompanionPins guide](addon/CompanionPins/README.md).
 
 ### Set combat tactics
 
@@ -31,8 +31,9 @@ This is the one case where a companion chooses a target you did not: it is the a
 
 ### Set one companion's own options
 
-A card's **Options** button opens six rows that belong to that companion alone, so a tank that
-leads and a healer that keeps its distance can sit on the same realm:
+A card's **All orders** panel holds every answer that belongs to that companion alone, so a tank
+that leads and a healer that keeps its distance can sit on the same realm. Six of the thirteen rows
+are per-companion options:
 
 | Row | What it changes | Values |
 | --- | --- | --- |
@@ -46,8 +47,8 @@ leads and a healer that keeps its distance can sit on the same realm:
 **Default** is the realm's own answer, and the row names it: `Whispers: Default  realm Every refusal`
 means this companion will whisper every refusal because `NotifySkippedQuests` says so. Clicking a
 row steps to the next value and sends it; the card is repainted from the server's answer, so a
-value the server refused to store shows the setting that is actually in force. The button reads
-**Options ·2** when two answers differ from the realm, so a card that has been customised is
+value the server refused to store shows the setting that is actually in force. The chip reads
+**All orders ·2** when two answers are this companion's own, so a card that has been customised is
 obvious. Hovering a row explains what it does, what it is now, and what a click would do.
 
 Nothing here needs a config edit or a restart: the realm keys stay the default, and a companion
@@ -214,7 +215,7 @@ In `playerbots.conf`, set `AiPlayerbot.SyncQuestWithPlayer = 0` so Playerbots do
 
 - Start with the [custody migration and retirement guide](docs/companion-custody.md) and [acceptance checklist](docs/companion-audit-acceptance.md). Record your current revisions, binary, config and addon versions. Rehearse the characters restore and startup on an isolated copy before touching production.
 - Stop all world processes and confirm saves have drained before schema or custody changes. Preserve existing bindings and progress, review conflicting historical rows offline, and deploy both guarded allocators together if you use the legacy module. Never turn old release rows into free stock or rerun a destructive compatibility migration.
-- For CompanionSync 2.12.0, apply [`sql/companion-options.sql`](sql/companion-options.sql) once while worldserver is stopped, then install the matching server build and addon. It adds the `formation` and `options` columns behind the card's **Options** button; no config key is added or changed, and every companion starts on **Default** for all six rows, so the realm's existing settings keep governing. Skip the migration and the card's **Options** button is disabled and `.companionsync options` declines: the realm default still applies everywhere, because there is nowhere to store a per-companion answer.
+- For CompanionSync 2.12.0 and later (including the 2.13.0 card), apply [`sql/companion-options.sql`](sql/companion-options.sql) once while worldserver is stopped, then install the matching server build and addon. It adds the `formation` and `options` columns behind the card's **All orders** panel; no config key is added or changed, and every companion starts on **Default** for all six rows, so the realm's existing settings keep governing. Skip the migration and those panel rows are disabled and `.companionsync options` declines: the realm default still applies everywhere, because there is nowhere to store a per-companion answer.
 - For CompanionSync 2.11.0, apply [`sql/companion-quest-hunt.sql`](sql/companion-quest-hunt.sql) once while worldserver is stopped, merge `QuestHunt`, `QuestHuntRadius` and `ChainLookahead` into your config, and install the matching server build and addon. Existing companions start on **Hunt: Default** (off unless `QuestHunt = 1`) and the realm reach. Skip the migration and the realm default still applies: both hunt buttons show **Unavailable**, because there is nowhere to store a per-companion answer.
 - For the CompanionSync 2.9.0 combat controls, back up the characters database and apply [`sql/companion-combat-tactics.sql`](sql/companion-combat-tactics.sql) once while worldserver is stopped. Merge the new module config keys without overwriting existing values. Install the matching server build and addon, then `/reload` in WoW. Existing companions start on **Default** for all three choices.
 - Keep the previous compatible binary and a verified backup together. Do not start older, custody-unaware allocators against the migrated database. A pre-upgrade restore discards later progress; plan for that before cutover. Do not use `sql/companion-retirement-maintenance.sql` as a routine install step; it is an optional offline tool with the prerequisites in the custody guide.
@@ -249,7 +250,7 @@ Player commands run in game, not from the server console. Use the addon for the 
 | Direct behaviour | `.companionsync role <name> auto\|tank\|healer\|dps\|support` (the panel stages a role and an Apply button sends it; the server waits until the companion is online, neither character is in combat or trading, and `RoleChangeCooldown` has elapsed), `.companionsync engage <name> auto\|mine\|joined\|never`, `.companionsync quiet <name> on\|off`, `.companionsync formation [name] auto\|close\|tight\|loose\|spread\|lead\|off` |
 | Combat tactics | `.companionsync tactics <name> tank\|flank default\|off\|on` or `.companionsync tactics <name> gap default\|off\|safe`. These are the per-companion choices shown below **Engage** in CompanionSync. |
 | Quest hunting | `.companionsync hunt <name> default\|off\|on` and `.companionsync hunt reach <name> 0\|15\|25\|30\|40\|50`: the **Hunt** and **Reach** buttons on the card. `default` inherits the realm setting, `0` inherits its reach, and bare `.companionsync hunt` re-sends the card's values. |
-| Per-companion options | `.companionsync options <name> whispers\|handin\|produce\|trade\|mail\|formation <value>`: the six rows behind the card's **Options** button. `default` hands one answer back to the realm; bare `.companionsync options` re-sends the card's values. |
+| Per-companion options | `.companionsync options <name> whispers\|handin\|produce\|trade\|mail\|formation <value>`: the six per-companion rows in the card's **All orders** panel. `default` hands one answer back to the realm; bare `.companionsync options` re-sends the card's values. |
 | Manage companions | `.companionsync pool`, `.companionsync create <race> <class> <name>`, `.companionsync summon <name>`, `.companionsync dismiss <name>`, `.companionsync release <name>` |
 | Change tracking without transferring ownership | `.companionsync unbind <name>`, `.companionsync bind <bot>` |
 | Progression and recovery | `.companionsync level`, `.companionsync learn [name]`, `.companionsync professions [name]`, `.companionsync revive <name>`, `.companionsync catchup` |

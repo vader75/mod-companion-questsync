@@ -139,14 +139,15 @@ class QuestHuntActsThroughTheAi(unittest.TestCase):
 
 
 class QuestHuntSurface(unittest.TestCase):
-    def test_card_has_a_switch_and_a_reach(self):
-        self.assertIn('card.huntButton = Button(card, "Hunt: Default", 150', UI)
-        self.assertIn('card.huntReachButton = Button(card, "Reach: 30", 118', UI)
+    def test_the_card_reports_hunt_and_its_reach(self):
+        # two rows in the card's own table, so the chip and the flyout share one definition
+        self.assertIn('id = "hunt",      label = "Hunt"', UI)
+        self.assertIn('id = "reach",     label = "Hunt reach"', UI)
         self.assertIn('G.Run(".companionsync hunt " .. name .. " " .. choice)', UI)
         self.assertIn('G.Run(".companionsync hunt reach " .. name .. " " .. nextReach)', UI)
-        # server-confirmed: the label comes from the last payload, never from the click
-        self.assertIn('card.huntButton:SetText("Hunt: " .. huntLabel)', UI)
-        self.assertIn('card.huntReachButton:SetText("Reach: " .. (hunt and hunt.reach or 0))', UI)
+        # server-confirmed: the value comes from the last payload, never from the click
+        self.assertIn('local text = hunt.mode == 1 and "Off" or hunt.mode == 2 and "On" or "Default"', UI)
+        self.assertIn('return (stored == 0 and "Realm" or (stored .. "y"))', UI)
 
     def test_addon_parses_the_hunt_line(self):
         self.assertIn('text:match("^Hunt (.*)$")', CORE)

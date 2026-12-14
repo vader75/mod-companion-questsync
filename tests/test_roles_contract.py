@@ -227,20 +227,20 @@ class AddonContract(unittest.TestCase):
         self.assertIn('pair:match("^(.-)=(.*)$")', CORE)
 
     def test_each_card_stages_a_role_and_applies_it(self):
-        self.assertIn("card.roleButton", UI)
-        self.assertIn("card.roleApply", UI)
+        self.assertIn("local function StageRole(card)", UI)
+        self.assertIn("local function ApplyRole(card)", UI)
         self.assertIn("card.rolePending = (nextRole == current) and nil or nextRole", UI)
 
     def test_the_button_shows_the_stored_role_not_the_last_click(self):
         # the stored role drives the label; a staged one rides alongside it as "dps > tank"
-        self.assertIn('local current = (name and G.Roles and G.Roles[name]) or "auto"', UI)
+        self.assertIn('local current = (G.Roles and G.Roles[name]) or "auto"', UI)
 
     def test_a_shortfall_is_marked_on_the_card(self):
         self.assertIn('G.RoleNotes[name] = true', CORE)
-        self.assertIn('(note and " !" or "")', UI)
+        self.assertIn('if G.RoleNotes and G.RoleNotes[name] then text = text .. " !" end', UI)
 
     def test_the_cycle_covers_every_role(self):
-        self.assertIn('local ORDER = { "auto", "tank", "healer", "dps", "support" }', UI)
+        self.assertIn('local ROLE_ORDER = { "auto", "tank", "healer", "dps", "support" }', UI)
 
 
 
@@ -315,8 +315,8 @@ class EngagementContract(unittest.TestCase):
         self.assertIn("ApplyEngagement(owner, bot)", body)
 
     def test_addon_card_offers_the_policy(self):
-        self.assertIn("card.engageButton", UI)
-        self.assertIn('G.Run(".companionsync engage " .. card.companion.name .. " " .. nextPolicy)', UI)
+        self.assertIn("local function CycleEngage(card)", UI)
+        self.assertIn('G.Run(".companionsync engage " .. name .. " " .. policy)', UI)
         self.assertIn('G.Engage = G.Engage or {}', UI)
 
     def test_addon_parses_role_slash_policy(self):
@@ -380,23 +380,18 @@ class RoleChangeWindow(unittest.TestCase):
         self.assertIn("G.RoleLockAt = {}, {}, {}, {}, {}", CORE)
 
     def test_choosing_a_role_only_stages_it(self):
-        ui = UI
-        start = ui.index("card.roleButton = Button(")
-        end = ui.index("card.roleApply = Button(")
-        chooser = ui[start:end]
+        chooser = UI[UI.index("local function StageRole(card)"):UI.index("local function ApplyRole(card)")]
         self.assertIn("card.rolePending =", chooser)
         self.assertNotIn('G.Run(".companionsync role', chooser)
 
-        applyStart = end
-        applyEnd = ui.index('card.roleApply:SetPoint(')
-        applier = ui[applyStart:applyEnd]
-        self.assertIn('G.Run(".companionsync role " .. card.companion.name .. " " .. card.rolePending)', applier)
+        applier = UI[UI.index("local function ApplyRole(card)"):UI.index("local function CycleEngage(card)")]
+        self.assertIn('G.Run(".companionsync role " .. name .. " " .. card.rolePending)', applier)
         self.assertIn('UnitAffectingCombat("player")', applier)
 
-    def test_the_apply_button_counts_the_window_down(self):
-        self.assertIn('target.roleApply:SetText(left .. "s")', UI)
-        self.assertIn("target.roleApply:Disable()", UI)
-        self.assertIn('card.roleApply:SetScript("OnUpdate"', UI)
+    def test_the_apply_row_counts_the_window_down(self):
+        self.assertIn('ordersPopup.apply:SetText("Staged: " .. pending .. " - wait " .. left .. "s")', UI)
+        self.assertIn("ordersPopup.apply:Disable()", UI)
+        self.assertIn('ordersPopup:SetScript("OnUpdate"', UI)
 
 
 

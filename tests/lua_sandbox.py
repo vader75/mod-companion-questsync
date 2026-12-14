@@ -197,6 +197,25 @@ def main() -> int:
             assert(G.OptionsAvailable == false and next(G.Options) == nil)
         """)
         print("PASS  options payload applied, every Default names the realm value")
+        # A card paints itself from the payloads alone: the chips, the "All orders" badge, the tab
+        # dots and the flyout rows all read the same table, so a live roster with every line applied
+        # must refresh without touching a nil - and a second pass must not compound anything.
+        lua.execute("""
+            local event = CORE_SYSTEM_EVENT
+            local G = G_SHARED
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Comp sync 2: Angren,1,1,32,4,og,110|Bryn,9,2,32,2,o,105")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Angren=tank/joined|Bryn=healer/auto")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics Angren=201|Bryn=012")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt Angren=2,25,25|Bryn=0,30,0")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Options realm=2,1,1,1,0|Angren=0,0,2,0,1,loose|Bryn=0,0,0,1,0,-")
+            G.Toggle()
+            G.Refresh()
+            G.Refresh()
+            assert(G.Roles.Angren == "tank" and G.Roles.Bryn == "healer")
+            assert(G.QuestHunt.Angren.mode == 2)
+            assert(G.Options.Angren.produce == 2)
+        """)
+        print("PASS  two cards paint from the payloads alone, twice over")
         return 0
     print("FAIL  the addon loads but does not finish registering")
     return 1

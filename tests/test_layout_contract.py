@@ -25,6 +25,10 @@ def constant(name):
 
 WIDTH, PAD = constant("WIDTH"), constant("PAD")
 CARD_W, CARD_H = WIDTH - 2 * PAD, constant("CARD_HEIGHT")
+
+# the cards' two chip rows, in order: what it should do, then how it behaves
+CHIPS = {"CHIP_ONE": ["role", "hunt", "handin", "mail"],
+         "CHIP_TWO": ["engage", "whispers", "formation", "produce"]}
 HEADER_H, ROSTER_H = constant("HEADER_HEIGHT"), constant("ROSTER_HEIGHT")
 
 
@@ -102,13 +106,23 @@ class CardLayout(unittest.TestCase):
                    if box[0] < 0 or box[1] < 0 or box[2] > CARD_W or box[3] > CARD_H]
         self.assertFalse(outside, "controls outside the card: " + "; ".join(outside))
 
-    def test_role_and_engagement_sit_on_one_row(self):
-        found = boxes()
-        self.assertEqual(found["roleButton"][1], found["engageButton"][1])
-        self.assertLess(found["roleButton"][2], found["engageButton"][0] + 1,
-                        "role runs into engagement")
-        self.assertLess(found["engageButton"][2], found["trainButton"][0] + 1,
-                        "engagement runs into Train")
+    def test_the_chip_rows_fit_the_card(self):
+        """The card reports through two rows of chips; the fifth chip closes the first row."""
+        usable = CARD_W - 2 * 16
+        spans = {}
+        for name in ("CHIP_ONE", "CHIP_TWO"):
+            body = UI.split("local %s = {" % name, 1)[1].split("local CHIP_TWO", 1)[0]
+            found = re.findall(r'\{ "(\w+)", "[^"]*", (\d+) \}', body)
+            self.assertEqual([chip for chip, _ in found], CHIPS[name], name)
+            widths = [int(w) for _, w in found]
+            spans[name] = sum(widths) + 6 * (len(widths) - 1)
+        spans["CHIP_ONE"] += 6 + 150                     # ... then "All orders"
+        for name, span in spans.items():
+            self.assertLessEqual(span, usable, "%s runs off the card" % name)
+
+        # the literal anchor has to agree with the arithmetic above, or the row overlaps itself
+        first_row = spans["CHIP_ONE"] - 6 - 150
+        self.assertIn('card.ordersButton:SetPoint("TOPLEFT", %d, -132)' % (16 + first_row + 6), UI)
 
 
 class HeaderLayout(unittest.TestCase):

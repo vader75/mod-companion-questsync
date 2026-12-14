@@ -33,7 +33,7 @@ local raceDropdown, classDropdown, nameBox, stockLabel, serverLine, createButton
 local pick = { race = 1, class = 5 }
 local supplyPopup, supplyScope, supplyChoice, supplyOpen, supplyOffset
 local SUPPLY_VISIBLE = 8
-local optionsPopup, optionsScope, UpdateOptionsButton
+local ordersPopup, ordersScope, ordersFocus, UpdateOrders, UpdateChips, UpdateMore
 
 local function InitDB()
     -- an install from before the rename keeps its window position
@@ -350,6 +350,254 @@ local function UpdateSkill(track, skill, fallback, r, g, b)
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- orders: one definition, two surfaces
+-- ---------------------------------------------------------------------------
+-- Every setting on this card is read and written through this table. The card shows a handful as
+-- chips and the flyout shows all thirteen, and both ask the same questions of the same row - so a
+-- value cannot mean one thing in the strip and another in the panel, and a new setting costs a
+-- row instead of a button and 22px of card.
+
+local ROLE_ORDER = { "auto", "tank", "healer", "dps", "support" }
+local ENGAGE_ORDER = { "auto", "mine", "joined", "never" }
+
+local function NextInOrder(order, current)
+    local at = 1
+    for i, value in ipairs(order) do
+        if value == current then at = i end
+    end
+    return order[(at % #order) + 1]
+end
+
+--- Stage a role, never send it: a role drives strategies, a respec and a gear swap, so it is one
+--- deliberate change out of combat per server window. Choosing is never blocked; applying is.
+local function StageRole(card)
+    local name = card.companion and card.companion.name
+    if not name then return end
+    local current = (G.Roles and G.Roles[name]) or "auto"
+    local nextRole = NextInOrder(ROLE_ORDER, card.rolePending or current)
+    card.rolePending = (nextRole == current) and nil or nextRole
+end
+
+local function ApplyRole(card)
+    local name = card.companion and card.companion.name
+    if not (name and card.rolePending) then return end
+    if UnitAffectingCombat("player") then
+        G.Warn("A role settles out of combat.")
+        return
+    end
+    G.Run(".companionsync role " .. name .. " " .. card.rolePending)
+    -- hold the control until the server answers, so a double click cannot queue two changes
+    G.RoleLockAt = G.RoleLockAt or {}
+    G.RoleLockAt[name] = GetTime() + 5
+    card.rolePending = nil
+end
+
+local function CycleEngage(card)
+    local name = card.companion and card.companion.name
+    if not name then return end
+    local policy = NextInOrder(ENGAGE_ORDER, (G.Engage and G.Engage[name]) or "auto")
+    G.Engage = G.Engage or {}
+    G.Engage[name] = policy
+    G.Run(".companionsync engage " .. name .. " " .. policy)
+end
+
+-- Quiet is the threat lever: "it will not taunt" is not "it will not pull aggro".
+local function CycleQuiet(card)
+    local name = card.companion and card.companion.name
+    if not name then return end
+    local on = not (G.Quiet and G.Quiet[name])
+    G.Quiet = G.Quiet or {}
+    G.Quiet[name] = on or nil
+    G.Run(".companionsync quiet " .. name .. (on and " on" or " off"))
+end
+
+local function OptionRowFor(key)
+    for _, row in ipairs(G.OptionRows or {}) do
+        if row.key == key then return row end
+    end
+end
+
+local function TacticLabel(tactics, key)
+    local setting = tactics and tactics[key]
+    if setting == nil then return nil end
+    if setting == 0 then return "Default" end
+    if setting == 1 then return "Off" end
+    if setting == 2 then return key == "gap" and "When safe" or "On" end
+end
+
+--- The thirteen answers, in the order a player asks them. `id` doubles as the chip's door into the
+--- flyout, so the two surfaces cannot drift apart.
+local ORDER_ROWS = {
+    { section = "What it should do", id = "role",      label = "Role" },
+    { section = "What it should do", id = "hunt",      label = "Hunt" },
+    { section = "What it should do", id = "reach",     label = "Hunt reach" },
+    { section = "What it should do", id = "handin",    label = "Hand-in" },
+    { section = "What it should do", id = "mail",      label = "Mail home" },
+
+    { section = "How it behaves",    id = "engage",    label = "Engage" },
+    { section = "How it behaves",    id = "whispers",  label = "Whispers" },
+    { section = "How it behaves",    id = "formation", label = "Formation" },
+    { section = "How it behaves",    id = "produce",   label = "Quiet craft" },
+    { section = "How it behaves",    id = "trade",     label = "Town trades" },
+
+    { section = "In a fight",        id = "tank",      label = "Tank First" },
+    { section = "In a fight",        id = "gap",       label = "Gap Closers" },
+    { section = "In a fight",        id = "flank",     label = "Guard Flanks" },
+}
+
+local ORDER_ABOUT = {
+    role = "What this companion is for. Auto leaves it to its own AI; the choice is staged here and sent by Apply, because a role drives strategies, a respec and a gear swap.",
+    hunt = "Let it start a fight its quest log needs - a required kill, or a creature carrying a quest item it still lacks. Only with the group, outdoors, out of combat.",
+    reach = "How far a hunt may reach, in yards. Realm uses the server's own number; either way the companion stays near you.",
+    handin = "Whether quests are handed in at the ender when it is close, or you are asked to come to the hand-in.",
+    mail = "Post what the bags cannot carry home to you when the run ends.",
+    engage = "Whether it gets into fights at all. Mine means only what you are fighting.",
+    whispers = "How much it says about the kills and quests it cannot use. Class locks mention only what this class could never take.",
+    formation = "Where it stands out of combat. Default follows the party preset the header sets.",
+    produce = "Keep crafting quietly from its own materials instead of reporting every surplus.",
+    trade = "Offer surplus and accept trade in town, or wait to be asked.",
+    tank = "Melee companions wait for the tank to bring enemies close before joining.",
+    gap = "Warrior Charge and Intercept. When safe requires a nearby tank who has engaged the enemy.",
+    flank = "Skip circling behind a target outdoors if a nearby idle enemy might join the fight.",
+}
+
+--- What a row is doing right now. Returns label, inherited, realm text, next label, available.
+--- Every value here comes from the last protocol line the server sent, never from the click.
+local function OrderState(card, id)
+    local companion = card.companion
+    local name = companion and companion.name
+    if not name then return "Unavailable", false, nil, nil, false end
+
+    local option = OptionRowFor(id)
+    if option then
+        if G.OptionsAvailable == false then return "Unavailable", false, nil, nil, false end
+        local value, inherited = G.OptionState(name, option)
+        return G.OptionLabel(option, value), inherited,
+            inherited and G.OptionRealmLabel(option) or nil,
+            G.OptionNext(option, name).label, true
+    end
+
+    if id == "role" then
+        local current = (G.Roles and G.Roles[name]) or "auto"
+        local pending = type(card.rolePending) == "string" and card.rolePending or nil
+        local text = pending and (current .. " > " .. pending) or current
+        if G.RoleNotes and G.RoleNotes[name] then text = text .. " !" end
+        return text, false, nil, "Pick " .. NextInOrder(ROLE_ORDER, pending or current), G.Roles ~= nil
+    elseif id == "engage" then
+        local policy = (G.Engage and G.Engage[name]) or "auto"
+        return policy, false, nil, NextInOrder(ENGAGE_ORDER, policy), G.Roles ~= nil
+    elseif id == "hunt" then
+        local hunt = G.QuestHunt and G.QuestHunt[name]
+        if not hunt then return "Unavailable", false, nil, nil, false end
+        local text = hunt.mode == 1 and "Off" or hunt.mode == 2 and "On" or "Default"
+        return text, hunt.mode == 0, nil,
+            hunt.mode == 0 and "On" or hunt.mode == 1 and "Default" or "Off", true
+    elseif id == "reach" then
+        local hunt = G.QuestHunt and G.QuestHunt[name]
+        if not hunt then return "Unavailable", false, nil, nil, false end
+        local stored = hunt.stored or 0
+        local nextReach = 0
+        for _, rung in ipairs(HUNT_REACHES) do
+            if rung > stored then nextReach = rung break end
+        end
+        return (stored == 0 and "Realm" or (stored .. "y")), stored == 0, nil,
+            (nextReach == 0 and "Realm" or (nextReach .. "y")), true
+    end
+
+    local tactics = G.CombatTactics and G.CombatTactics[name]
+    local label = TacticLabel(tactics, id)
+    if not label then return "Unavailable", false, nil, nil, false end
+    return label, label == "Default", nil, label == "Default" and "Off" or label == "Off" and (id == "gap" and "When safe" or "On") or "Default", true
+end
+
+--- One click, one row. Anything that needs two steps (the role) stages here and is applied by the
+--- flyout's footer, which is the only place that sends it.
+local function ClickOrder(card, id)
+    if not (card and card.companion) then return end
+    local name = card.companion.name
+
+    if id == "role" then
+        StageRole(card)
+    elseif id == "engage" then
+        CycleEngage(card)
+    elseif id == "hunt" then
+        CycleHunt(card)
+    elseif id == "reach" then
+        CycleHuntReach(card)
+    elseif id == "tank" or id == "gap" or id == "flank" then
+        CycleCombatTactic(card, id)
+    else
+        local option = OptionRowFor(id)
+        if not option then return end
+        local choice = G.OptionNext(option, name)
+        G.Run(".companionsync options " .. name .. " " .. option.key .. " " .. choice.word)
+    end
+end
+
+--- Hover text for a row, shared by the chip and the flyout row so the explanation cannot differ
+--- from the control that acts on it.
+local function OrderTooltip(card, id)
+    local companion = card and card.companion
+    if not companion then return end
+    local row
+    for _, candidate in ipairs(ORDER_ROWS) do
+        if candidate.id == id then row = candidate end
+    end
+    if not row then return end
+
+    local label, inherited, realm, nextLabel, available = OrderState(card, id)
+    GameTooltip:AddLine(row.label .. " - " .. companion.name, 1, 0.85, 0.4)
+    if ORDER_ABOUT[id] then GameTooltip:AddLine(ORDER_ABOUT[id], 0.85, 0.85, 0.85, true) end
+
+    if not available then
+        GameTooltip:AddLine("Not available yet - the server has not sent this answer.", 0.75, 0.6, 0.4, true)
+        return
+    end
+
+    if inherited and realm then
+        GameTooltip:AddLine("Now: " .. label .. " - the realm runs " .. realm, 0.6, 0.85, 1, true)
+    elseif inherited then
+        GameTooltip:AddLine("Now: " .. label .. " - the realm setting answers this.", 0.6, 0.85, 1, true)
+    else
+        GameTooltip:AddLine("Now: " .. label .. " - set on this companion.", 0.6, 0.85, 1, true)
+    end
+
+    if id == "role" then
+        -- what the role does to its talents, carried on the role row: a role that asks for a spec
+        -- the companion is not in is the one thing about a role change worth knowing in advance
+        local spec = G.Specs and G.Specs[name]
+        local specHint, specWaiting
+        if spec and spec.want then
+            if spec.want ~= spec.have then
+                local why = spec.low and (" - needs level " .. (spec.min or 0))
+                    or spec.off and " - the server is only logging it"
+                    or " - next out of combat pass"
+                specHint, specWaiting = "Talents " .. spec.have .. " > " .. spec.want .. why, true
+            else
+                specHint = "Talents " .. spec.have .. " for the " .. label .. " role"
+            end
+        end
+        if specHint then
+            if specWaiting then
+                GameTooltip:AddLine(specHint, 1, 0.82, 0.3, true)
+            else
+                GameTooltip:AddLine(specHint, 0.75, 0.95, 0.75, true)
+            end
+        end
+
+        local staged = type(card.rolePending) == "string" and card.rolePending or nil
+        if staged then
+            GameTooltip:AddLine("Staged: " .. staged .. ". Apply in the flyout, out of combat.", 1, 0.82, 0.3)
+        else
+            GameTooltip:AddLine("Click: pick the next role, then Apply.", 0.85, 0.82, 0.6)
+        end
+    elseif nextLabel then
+        GameTooltip:AddLine("Click: " .. nextLabel .. ".", 0.85, 0.82, 0.6)
+    end
+    GameTooltip:AddLine("This changes " .. companion.name .. " alone; the realm default is untouched.", 0.55, 0.55, 0.58, true)
+end
+
 local function CreateCard()
     local card = CreateFrame("Frame", nil, frame)
     card:SetSize(WIDTH - 2 * PAD, CARD_HEIGHT)
@@ -439,179 +687,64 @@ local function CreateCard()
     end, "Call this companion out, or send it away. It stays bound either way.")
     card.primary:SetPoint("TOPRIGHT", -16, -14)
 
-    card.levelButton = Button(card, "Level", 56, function()
-        if card.companion then G.Action("level", card.companion.name) end
-    end, "Bring its level up to yours.")
-    card.levelButton:SetPoint("TOPRIGHT", -106, -14)
-
-    card.mapButton = Button(card, "Map", 44, function()
-        ToggleWorldMap()
-        if CompanionPins_Request then CompanionPins_Request() end
-    end, "Show companion quest markers on the world map.")
-    card.mapButton:SetPoint("TOPLEFT", 16, -100)
-
-    card.trainButton = Button(card, "Train", 60, function()
-        if card.companion then G.Action("learn", card.companion.name) end
-    end, "Teach this companion missing class spells and spend its unspent talents.")
-    card.trainButton:SetPoint("TOPLEFT", 470, -132)
-    card.professionsButton = Button(card, "Teach skills", 92, function()
-        if card.companion then G.Action("professions", card.companion.name) end
-    end, "Teach or update this companion's gathering and crafting professions.")
-    card.professionsButton:SetPoint("LEFT", card.trainButton, "RIGHT", 6, 0)
-
-    -- The role is a decision, not a keystroke: choosing one here only stages it, and Apply
-    -- sends it. That matters because a role drives strategies, and it will drive a respec and a
-    -- gear swap - so one deliberate change, out of combat, per server-side window. Choosing is
-    -- never blocked; only applying is, and the button says why.
-    local UpdateRoleRow            -- forward: the buttons below call it before it is defined
-    card.roleButton = Button(card, "Role: auto", 110, function()
-        if not card.companion then return end
-        local ORDER = { "auto", "tank", "healer", "dps", "support" }
-        local current = (G.Roles and G.Roles[card.companion.name]) or "auto"
-        local shown = card.rolePending or current
-        local at = 1
-        for i, role in ipairs(ORDER) do if role == shown then at = i end end
-        local nextRole = ORDER[(at % #ORDER) + 1]
-        card.rolePending = (nextRole == current) and nil or nextRole
-        UpdateRoleRow(card)
-    end, "What this companion is for. Auto leaves it entirely to its own AI. Pick, then Apply.", false)
-    card.roleButton:SetPoint("TOPLEFT", 16, -132)
-
-    -- the role button carries two questions (what it is for, what its talents are), so the
-    -- tooltip is where the second one fits without another row on the card
-    card.roleButton:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Role: " .. ((G.Roles and card.companion and G.Roles[card.companion.name]) or "auto"))
-        if self.specHint then GameTooltip:AddLine(self.specHint, 1, 1, 1, true) end
-        GameTooltip:Show()
-    end)
-    card.roleButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
-    card.roleApply = Button(card, "Apply", 58, function()
-        if not (card.companion and card.rolePending) then return end
-        if UnitAffectingCombat("player") then
-            G.Warn("A role settles out of combat.")
-            return
-        end
-        G.Run(".companionsync role " .. card.companion.name .. " " .. card.rolePending)
-        -- hold the control until the server answers, so a double click cannot queue two changes
-        G.RoleLockAt = G.RoleLockAt or {}
-        G.RoleLockAt[card.companion.name] = GetTime() + 5
-        card.rolePending = nil
-        UpdateRoleRow(card)
-    end, "Send the staged role to the server. Out of combat only, once per server window.", false)
-    card.roleApply:SetPoint("TOPLEFT", 132, -132)
-
-    UpdateRoleRow = function(target)
-        local companion = target.companion
-        local name = companion and companion.name
-        local current = (name and G.Roles and G.Roles[name]) or "auto"
-        local pending = target.rolePending
-        local note = name and G.RoleNotes and G.RoleNotes[name]
-
-        target.roleButton:SetText("Role: " .. (pending and (current .. " > " .. pending) or current) .. (note and " !" or ""))
-        local text = target.roleButton:GetFontString()
-        if note then text:SetTextColor(1.0, 0.45, 0.35)
-        elseif pending then text:SetTextColor(1.0, 0.82, 0.30)
-        elseif current == "auto" then text:SetTextColor(0.62, 0.62, 0.66)
-        else text:SetTextColor(1.0, 0.82, 0.30) end
-
-        -- What the talents actually are, against what the role asks: a role that has not reached
-        -- the companion's tree yet is the level gate or a log-only server, and saying which is the
-        -- difference between "working as configured" and "broken".
-        local spec = name and G.Specs and G.Specs[name]
-        target.roleButton.specHint = nil
-        if spec then
-            if spec.want and spec.want ~= spec.have then
-                local why = ""
-                if spec.low then why = " - needs level " .. (spec.min or 0)
-                elseif spec.off then why = " - server is only logging it"
-                else why = " - next out of combat pass" end
-                target.roleButton.specHint = "|cffffd200Talents|r " .. spec.have .. " > " .. spec.want .. why
-            elseif spec.want then
-                target.roleButton.specHint = "|cff20ff20Talents|r " .. spec.have .. " for the " .. (current or "?") .. " role"
-            else
-                target.roleButton.specHint = "|cff9d9d9dTalents|r " .. spec.have .. " - this role asks nothing of them"
-            end
-        end
-
-        local untilAt = name and G.RoleLockAt and G.RoleLockAt[name]
-        local left = untilAt and math.ceil(untilAt - GetTime()) or 0
-        if left < 0 then left = 0 end
-
-        if not pending then
-            target.roleApply:SetText("Apply")
-            target.roleApply:Disable()
-            target.roleApply:SetAlpha(0.4)
-        elseif UnitAffectingCombat("player") then
-            target.roleApply:SetText("In fight")
-            target.roleApply:Disable()
-            target.roleApply:SetAlpha(0.4)
-        elseif left > 0 then
-            target.roleApply:SetText(left .. "s")
-            target.roleApply:Disable()
-            target.roleApply:SetAlpha(0.4)
-        else
-            target.roleApply:SetText("Apply")
-            target.roleApply:Enable()
-            target.roleApply:SetAlpha(1)
-        end
+    -- Chips report; the flyout edits. Each chip says what this companion will do right now and opens
+    -- the orders flyout on its own row, so no setting is a switch you cannot also read. The five here
+    -- are the ones turned while playing; the other eight are one click away, and "All orders" counts
+    -- the answers this companion owns.
+    card.chips = {}
+    local function AddChip(id, label, width, x, y)
+        local chip = Button(card, "", width, function(self)
+            if not self.companion then return end
+            ordersScope, ordersFocus = self.companion.name, id
+            UpdateOrders(card)
+        end, function(self)
+            if not self.companion then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            OrderTooltip(card, id)
+            GameTooltip:Show()
+        end, false)
+        chip:SetPoint("TOPLEFT", x, y)
+        chip:SetHeight(20)
+        local text = chip:GetFontString()
+        text:SetJustifyH("LEFT")
+        text:SetWidth(width - 14)
+        text:SetHeight(12)
+        chip.rowId = id
+        chip.rowLabel = label
+        card.chips[#card.chips + 1] = chip
     end
 
-    -- the window is measured in seconds, so the label has to tick down by itself
-    card.roleApply:SetScript("OnUpdate", function(self, elapsed)
-        self.tick = (self.tick or 0) + elapsed
-        if self.tick < 0.5 then return end
-        self.tick = 0
-        UpdateRoleRow(card)
-    end)
+    -- 616px of usable card width, in two rows: what it should do, then how it behaves.
+    local CHIP_ONE = { { "role", "Role", 100 }, { "hunt", "Hunt", 116 },
+                       { "handin", "Hand-in", 118 }, { "mail", "Mail", 108 } }
+    local CHIP_TWO = { { "engage", "Engage", 136 }, { "whispers", "Whispers", 168 },
+                       { "formation", "Formation", 144 }, { "produce", "Craft", 132 } }
 
-    -- Engagement is a different question from role: the role says what it may do in a fight,
-    -- this says whether it gets into one. "mine" hands target selection to the player.
-    card.engageButton = Button(card, "Engage: auto", 150, function()
-        if not card.companion then return end
-        local ORDER = { "auto", "mine", "joined", "never" }
-        local current = (G.Engage and G.Engage[card.companion.name]) or "auto"
-        local at = 1
-        for i, policy in ipairs(ORDER) do if policy == current then at = i end end
-        local nextPolicy = ORDER[(at % #ORDER) + 1]
-        G.Engage = G.Engage or {}
-        G.Engage[card.companion.name] = nextPolicy
-        card.engageButton:SetText("Engage: " .. nextPolicy)
-        G.Run(".companionsync engage " .. card.companion.name .. " " .. nextPolicy)
-    end, "Whether this companion gets into fights at all. Mine = only what you are fighting.", false)
-    card.engageButton:SetPoint("TOPLEFT", 196, -132)
+    local x = 16
+    for _, spec in ipairs(CHIP_ONE) do
+        AddChip(spec[1], spec[2], spec[3], x, -132)
+        x = x + spec[3] + 6
+    end
+    x = 16
+    for _, spec in ipairs(CHIP_TWO) do
+        AddChip(spec[1], spec[2], spec[3], x, -162)
+        x = x + spec[3] + 6
+    end
 
-    -- Quiet is the threat lever: "it will not taunt" is not "it will not pull aggro".
-    card.quietButton = Button(card, "Quiet: off", 112, function()
-        if not card.companion then return end
-        local on = not (G.Quiet and G.Quiet[card.companion.name])
-        G.Quiet = G.Quiet or {}
-        G.Quiet[card.companion.name] = on or nil
-        card.quietButton:SetText("Quiet: " .. (on and "on" or "off"))
-        G.Run(".companionsync quiet " .. card.companion.name .. (on and " on" or " off"))
-    end, "Hold threat down at the cost of damage. For dps and support roles.", false)
-    card.quietButton:SetPoint("TOPLEFT", 352, -132)
-
-    card.tankFirstButton = Button(card, "Tank First", 150, function() CycleCombatTactic(card, "tank") end,
-        "Melee companions wait for the tank to bring enemies close before joining. Default uses the realm setting.", false)
-    card.tankFirstButton:SetPoint("TOPLEFT", 16, -162)
-    card.gapClosersButton = Button(card, "Gap Closers", 176, function() CycleCombatTactic(card, "gap") end,
-        "Warrior Charge and Intercept. When safe requires a nearby tank who has engaged the enemy.", false)
-    card.gapClosersButton:SetPoint("TOPLEFT", 172, -162)
-    card.guardFlanksButton = Button(card, "Guard Flanks", 154, function() CycleCombatTactic(card, "flank") end,
-        "Skip circling behind a target outdoors if a nearby idle enemy might join the fight. Default uses the realm setting.", false)
-    card.guardFlanksButton:SetPoint("TOPLEFT", 354, -162)
-
-    -- Hunt is the one control that lets a companion start a fight the player did not: only a
-    -- creature its quest log still needs, only with the group, only outdoors and out of combat.
-    -- The reach sits beside it because "on" without a distance is a companion that wanders.
-    card.huntButton = Button(card, "Hunt: Default", 150, function() CycleHunt(card) end,
-        "Let this companion start a fight its quest log needs - a required kill, or a creature carrying a quest item it still lacks. Default uses the realm setting.", false)
-    card.huntButton:SetPoint("TOPLEFT", 16, -194)
-    card.huntReachButton = Button(card, "Reach: 30", 118, function() CycleHuntReach(card) end,
-        "How far a hunt may reach, in yards. 'Realm' uses the server's setting; either way the companion stays near you.", false)
-    card.huntReachButton:SetPoint("TOPLEFT", 172, -194)
+    -- the door to the eight answers that are not worth a chip of their own
+    card.ordersButton = Button(card, "All orders", 150, function(self)
+        if not self.companion then return end
+        ordersScope = (ordersScope == self.companion.name) and nil or self.companion.name
+        ordersFocus = nil
+        UpdateOrders(card)
+    end, function(self)
+        if not self.companion then return end
+        GameTooltip:AddLine("All orders - " .. self.companion.name, 1, 0.85, 0.4)
+        GameTooltip:AddLine("Every answer this companion can give: what it should do, how it behaves, " ..
+            "and how it fights. The rows open here at whatever is in force right now.", 0.85, 0.85, 0.85, true)
+    end, false)
+    card.ordersButton:SetPoint("TOPLEFT", 482, -132)
+    card.ordersButton:SetHeight(20)
 
     card.collectButton = Button(card, "Collect delivery", 112, function()
         local companion = card.companion
@@ -647,137 +780,286 @@ local function CreateCard()
     card.supplyStatus = Label(card, "", 16, -253, WIDTH - 4 * PAD)
     card.supplyStatus:SetHeight(22)
 
-    -- Release and untrack used to hide behind a "..." dropdown. A control the player has to
-    -- discover is a control that does not get used: the release never reached the server at all.
-    -- They are plain buttons now; release is a request for offline retirement.
-    card.untrackButton = Button(card, "Untrack", 62, function()
+
+    -- Housekeeping and the exit. These were six buttons on the card - two of them destructive - for
+    -- clicks that happen monthly; the card is better spent on what changes while you play.
+    card.moreMenu = CreateFrame("Frame", nil, card)
+    card.moreMenu:SetFrameStrata("FULLSCREEN_DIALOG")
+    card.moreMenu:SetWidth(190)
+    card.moreMenu:EnableMouse(true)
+    local menuSkin = Chrome("SkinMenuBackground")
+    if menuSkin then
+        menuSkin(card.moreMenu, "bg")
+    else
+        card.moreMenu:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
+        })
+        card.moreMenu:SetBackdropColor(0.07, 0.07, 0.08, 1)
+    end
+    card.moreRows = {}
+
+    local function AddMoreRow(field, label, onClick, tooltip, red)
+        local button = Button(card.moreMenu, label, 178, function()
+            card.moreMenu:Hide()
+            onClick()
+        end, tooltip, false)
+        button:SetHeight(20)
+        if red then button:GetFontString():SetTextColor(1, 0.6, 0.6) end
+        card.moreRows[#card.moreRows + 1] = button
+        card[field] = button
+        return button
+    end
+
+    AddMoreRow("mapButton", "Map", function()
+        ToggleWorldMap()
+        if CompanionPins_Request then CompanionPins_Request() end
+    end, "Show companion quest markers on the world map.")
+
+    AddMoreRow("trainButton", "Train", function()
+        if card.companion then G.Action("learn", card.companion.name) end
+    end, "Teach this companion missing class spells and spend its unspent talents.")
+
+    AddMoreRow("professionsButton", "Teach skills", function()
+        if card.companion then G.Action("professions", card.companion.name) end
+    end, "Teach or update this companion's gathering and crafting professions.")
+
+    AddMoreRow("levelButton", "Level", function()
+        if card.companion then G.Action("level", card.companion.name) end
+    end, "Bring its level up to yours.")
+
+    AddMoreRow("untrackButton", "Untrack", function()
         if card.companion then G.ConfirmUnbind(card.companion.name) end
     end, "Stop following this companion's quests. The bot stays yours.")
-    card.untrackButton:SetPoint("BOTTOMRIGHT", -12, -12)
 
-    card.releaseButton = Button(card, "Release", 62, function()
+    AddMoreRow("releaseButton", "Release", function()
         if card.companion then G.ConfirmRelease(card.companion.name) end
-    end, "Retire it. Its slot frees once it has left the world.")
-    card.releaseButton:SetPoint("BOTTOMRIGHT", -78, -12)
-    card.releaseButton:GetFontString():SetTextColor(1, 0.6, 0.6)
+    end, "Retire it. Its slot frees once it has left the world.", true)
 
-    -- The answers that are this companion's alone. The panel stays shut until it is asked for:
-    -- the card is full, and these are the switches a player sets once and then forgets, not the
-    -- ones pressed mid-fight.
-    card.optionsButton = Button(card, "Options", 150, function()
-        optionsScope = optionsScope == card.companion.name and nil or card.companion.name
-        UpdateOptionsButton(card)
-    end, "This companion's own answers - whispers, hand-in, quiet craft, town trades, mail and " ..
-        "formation. Hover a row to see what it does now and what Default would do.", false)
-    card.optionsButton:SetPoint("TOPLEFT", 298, -194)
+    card.moreButton = Button(card, "\226\128\166", 30, function()
+        if card.moreMenu:IsShown() then card.moreMenu:Hide() else UpdateMore(card, true) end
+    end, "More: map, train, teach skills, level, untrack and release.", false)
+    card.moreButton:SetPoint("BOTTOMRIGHT", -12, -12)
+    card.moreMenu:Hide()
 
     return card
 end
 
 -- ---------------------------------------------------------------------------
--- options panel
+-- orders flyout
 -- ---------------------------------------------------------------------------
 
-local function CreateOptionsPopup()
-    optionsPopup = CreateFrame("Frame", nil, frame)
-    optionsPopup:SetFrameStrata("FULLSCREEN_DIALOG")
-    optionsPopup:SetClampedToScreen(true)
-    optionsPopup:SetWidth(430)
-    optionsPopup:EnableMouse(true)
+--- Everything the card can change, in three groups, painted from the last protocol lines. The rows
+--- come from the same ORDER_ROWS the chips use, so a row cannot say one thing and its chip another.
+local function CreateOrdersPopup()
+    ordersPopup = CreateFrame("Frame", nil, frame)
+    ordersPopup:SetFrameStrata("FULLSCREEN_DIALOG")
+    ordersPopup:SetClampedToScreen(true)
+    ordersPopup:SetWidth(430)
+    ordersPopup:EnableMouse(true)
     local menuSkin = Chrome("SkinMenuBackground")
     if menuSkin then
-        menuSkin(optionsPopup, "bg")
+        menuSkin(ordersPopup, "bg")
     else
-        optionsPopup:SetBackdrop({
+        ordersPopup:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8X8",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
         })
-        optionsPopup:SetBackdropColor(0.07, 0.07, 0.08, 1)
+        ordersPopup:SetBackdropColor(0.07, 0.07, 0.08, 1)
     end
 
-    optionsPopup.rows = {}
-    for i, row in ipairs(G.OptionRows) do
-        local button = Button(optionsPopup, "", 418, function(self)
-            local companion, row = self.companion, self.row
-            if not companion or not row then return end
-            local choice = G.OptionNext(row, companion)
-            G.Run(".companionsync options " .. companion .. " " .. row.key .. " " .. choice.word)
+    ordersPopup.rows = {}
+    local y, section = -8, nil
+    for _, row in ipairs(ORDER_ROWS) do
+        if row.section ~= section then
+            section = row.section
+            local header = ordersPopup:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            header:SetPoint("TOPLEFT", 10, y - 2)
+            header:SetText(COL_MUTED .. string.upper(section) .. COL_RESET)
+            y = y - 18
+        end
+
+        local button = Button(ordersPopup, "", 410, function(self)
+            if not self.companion then return end
+            ClickOrder(self.card, self.rowId)
+            UpdateOrders(self.card)
         end, function(self)
-            local companion, row = self.companion, self.row
-            if not companion or not row then return end
-
-            GameTooltip:AddLine(row.label .. " - " .. companion, 1, 0.85, 0.4)
-            GameTooltip:AddLine(row.about, 0.85, 0.85, 0.85, true)
-
-            local value, inherited = G.OptionState(companion, row)
-            local label = G.OptionLabel(row, value)
-            local realm = inherited and G.OptionRealmLabel(row) or nil
-            if inherited then
-                GameTooltip:AddLine("Now: " .. label .. (realm and (" - the realm runs " .. realm) or ""),
-                                    0.6, 0.85, 1, true)
-            else
-                GameTooltip:AddLine("Now: " .. label .. " - set on this companion.", 0.6, 0.85, 1, true)
-            end
-
-            GameTooltip:AddLine("Click: " .. G.OptionNext(row, companion).label .. ".", 0.85, 0.82, 0.6)
-            GameTooltip:AddLine("This changes " .. companion .. " alone; the realm default is untouched.",
-                                0.55, 0.55, 0.58, true)
+            if not self.companion then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            OrderTooltip(self.card, self.rowId)
+            GameTooltip:Show()
         end, false)
-        button.row = row
+        button.rowId = row.id
+        button:SetHeight(20)
         local text = button:GetFontString()
         text:SetJustifyH("LEFT")
-        text:SetWidth(402)
-        text:SetHeight(14)
-        button:SetPoint("TOPLEFT", 6, -8 - (i - 1) * 24)
-        optionsPopup.rows[i] = button
+        text:SetWidth(394)
+        text:SetHeight(13)
+        button:SetPoint("TOPLEFT", 6, y)
+        ordersPopup.rows[#ordersPopup.rows + 1] = button
+        y = y - 22
     end
 
-    optionsPopup.foot = optionsPopup:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    optionsPopup.foot:SetPoint("BOTTOMLEFT", 8, 8)
-    Wrap(optionsPopup.foot, 404)
-    optionsPopup.foot:SetText(COL_MUTED .. "Default follows the realm for this companion." .. COL_RESET)
-    optionsPopup:SetHeight(#G.OptionRows * 24 + 36)
-    optionsPopup:Hide()
+    -- The role is the one answer with two steps, so the second step lives here rather than on the
+    -- card: staged by the row, sent by this button, out of combat, once per server window.
+    ordersPopup.apply = Button(ordersPopup, "Apply role", 410, function()
+        local card = ordersPopup.card
+        if not (card and card.rolePending) then return end
+        ApplyRole(card)
+        UpdateOrders(card)
+    end, "Send the staged role. Out of combat only, once per server window.", true)
+    ordersPopup.apply:SetPoint("TOPLEFT", 6, y - 2)
+    ordersPopup.apply:Hide()
+
+    ordersPopup.foot = ordersPopup:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    ordersPopup.foot:SetJustifyH("LEFT")
+    Wrap(ordersPopup.foot, 404)
+    ordersPopup.foot:SetPoint("TOPLEFT", 10, y - 26)
+    ordersPopup.foot:SetText(COL_MUTED ..
+        "Grey rows inherit - the text after them is what the realm would use. A row in white is this companion's own answer." .. COL_RESET)
+
+    ordersPopup:SetHeight(-y + 52)
+    ordersPopup:Hide()
+
+    -- the role lock counts down in seconds, so the footer has to tick by itself
+    ordersPopup:SetScript("OnUpdate", function(self, elapsed)
+        self.tick = (self.tick or 0) + elapsed
+        if self.tick < 0.5 then return end
+        self.tick = 0
+        if self.card and self.card.rolePending then UpdateOrders(self.card) end
+    end)
 end
 
---- Paint the card's Options button, and the rows themselves when its panel is open.
----
---- Nothing here is optimistic: every row is drawn from the last "Options" line the server sent,
---- so a click that fails to store shows the value the module will actually use on its next pass.
-UpdateOptionsButton = function(card)
-    if not (card and card.optionsButton) then return end
+--- How many answers this companion owns instead of inheriting. The chip badge, so a customised
+--- companion is visible without opening anything.
+local function OwnAnswers(card)
+    local name = card.companion and card.companion.name
+    if not name then return 0 end
+
+    local count = G.OptionOverrides(name) or 0
+    if (G.Roles and G.Roles[name] or "auto") ~= "auto" then count = count + 1 end
+    if (G.Engage and G.Engage[name] or "auto") ~= "auto" then count = count + 1 end
+    if G.Quiet and G.Quiet[name] then count = count + 1 end
+
+    local hunt = G.QuestHunt and G.QuestHunt[name]
+    if hunt and hunt.mode ~= 0 then count = count + 1 end
+    if hunt and (hunt.stored or 0) ~= 0 then count = count + 1 end
+
+    local tactics = G.CombatTactics and G.CombatTactics[name]
+    if tactics then
+        for _, key in ipairs({ "tank", "gap", "flank" }) do
+            if tactics[key] ~= 0 then count = count + 1 end
+        end
+    end
+    return count
+end
+
+--- Paint the chip strip. A chip is a read-out first - the value is the one in force, never the one
+--- that was clicked - and its colour says whether the realm or the companion answers.
+UpdateChips = function(card)
+    local companion = card.companion
+    if not (companion and card.chips) then return end
+
+    for _, chip in ipairs(card.chips) do
+        chip.companion = companion
+        local value, inherited, _, _, available = OrderState(card, chip.rowId)
+        chip:SetText(chip.rowLabel .. "   " .. value)
+
+        local text = chip:GetFontString()
+        if not available or card.ordersFrozen then
+            text:SetTextColor(0.45, 0.45, 0.47)
+        elseif inherited then
+            text:SetTextColor(0.62, 0.62, 0.66)
+        else
+            text:SetTextColor(1.0, 0.82, 0.30)
+        end
+        EnableButton(chip, available and not card.ordersFrozen)
+    end
+
+    local own = OwnAnswers(card)
+    card.ordersButton:SetText("All orders" .. (own > 0 and (" \194\183" .. own) or ""))
+    local tint = card.ordersButton:GetFontString()
+    if own > 0 then tint:SetTextColor(1.0, 0.82, 0.30) else tint:SetTextColor(0.62, 0.62, 0.66) end
+    EnableButton(card.ordersButton, true)
+end
+
+--- Paint the flyout, and show it only for the companion it was opened on.
+UpdateOrders = function(card)
+    if not (card and card.ordersButton) then return end
+    if not ordersPopup then CreateOrdersPopup() end
 
     local companion = card.companion
     local name = companion and companion.name
-    local overrides = name and G.OptionOverrides(name) or 0
-    local unavailable = not name or G.OptionsAvailable == false
-
-    card.optionsButton:SetText(overrides > 0 and ("Options \194\183" .. overrides) or "Options")
-    local tint = card.optionsButton:GetFontString()
-    if overrides > 0 then tint:SetTextColor(1.0, 0.82, 0.30)
-    else tint:SetTextColor(0.62, 0.62, 0.66) end
-    EnableButton(card.optionsButton, not unavailable)
-
-    if not optionsPopup then CreateOptionsPopup() end
-    if unavailable or optionsScope ~= name or not card:IsShown() then
-        optionsPopup:Hide()
+    if not name or ordersScope ~= name or not card:IsShown() then
+        ordersPopup:Hide()
         return
     end
 
-    for _, button in ipairs(optionsPopup.rows) do
-        local row = button.row
-        button.companion = name
+    ordersPopup.card = card
+    for _, button in ipairs(ordersPopup.rows) do
+        button.companion = companion
+        local label, inherited, realm, _, available = OrderState(card, button.rowId)
+        local rowLabel
+        for _, row in ipairs(ORDER_ROWS) do
+            if row.id == button.rowId then rowLabel = row.label end
+        end
 
-        local value, inherited = G.OptionState(name, row)
-        local realm = inherited and G.OptionRealmLabel(row) or nil
-        button:SetText((inherited and COL_MUTED or "|cffffffff") .. row.label .. ": " ..
-            G.OptionLabel(row, value) .. COL_RESET ..
+        button:SetText((inherited and COL_MUTED or "|cffffffff") .. rowLabel .. ": " .. label .. COL_RESET ..
             (realm and ("  " .. COL_MUTED .. "realm " .. realm .. COL_RESET) or ""))
+        EnableButton(button, available and not card.ordersFrozen)
+        button:GetFontString():SetTextColor(available and not card.ordersFrozen and 1 or 0.45,
+            available and not card.ordersFrozen and 1 or 0.45,
+            available and not card.ordersFrozen and 1 or 0.47)
+
+        if ordersFocus == button.rowId then button:LockHighlight() else button:UnlockHighlight() end
     end
 
-    optionsPopup:ClearAllPoints()
-    optionsPopup:SetPoint("TOPLEFT", card.optionsButton, "BOTTOMLEFT", 0, -2)
-    optionsPopup:Show()
+    local pending = type(card.rolePending) == "string" and card.rolePending or nil
+    if pending then
+        local lockAt = G.RoleLockAt and G.RoleLockAt[name]
+        local left = lockAt and math.ceil(lockAt - GetTime()) or 0
+        if left < 0 then left = 0 end
+
+        ordersPopup.apply:Show()
+        if UnitAffectingCombat("player") then
+            ordersPopup.apply:SetText("Staged: " .. pending .. " - a role settles out of combat")
+            ordersPopup.apply:Disable()
+            ordersPopup.apply:SetAlpha(0.45)
+        elseif left > 0 then
+            ordersPopup.apply:SetText("Staged: " .. pending .. " - wait " .. left .. "s")
+            ordersPopup.apply:Disable()
+            ordersPopup.apply:SetAlpha(0.45)
+        else
+            ordersPopup.apply:SetText("Apply role: " .. pending)
+            ordersPopup.apply:Enable()
+            ordersPopup.apply:SetAlpha(1)
+        end
+    else
+        ordersPopup.apply:Hide()
+    end
+
+    ordersPopup:ClearAllPoints()
+    ordersPopup:SetPoint("TOPLEFT", card.ordersButton, "BOTTOMLEFT", 0, -2)
+    ordersPopup:Show()
+end
+
+--- The "more" menu: laid out by the refresh loop (rows appear and disappear with the companion's
+--- state), shown only when the card asks for it.
+UpdateMore = function(card, show)
+    if not (card and card.moreMenu) then return end
+
+    local y = -6
+    for _, row in ipairs(card.moreRows) do
+        if row:IsShown() then
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 6, y)
+            y = y - 22
+        end
+    end
+    card.moreMenu:SetHeight(-y + 6)
+    card.moreMenu:ClearAllPoints()
+    card.moreMenu:SetPoint("BOTTOMRIGHT", card.moreButton, "TOPRIGHT", 0, 2)
+    if show then card.moreMenu:Show() end
 end
 
 local function LayoutWindow(count)
@@ -1161,6 +1443,11 @@ function G.Refresh()
 
             local lowBags = rosterState == "ready" and state.free ~= nil and state.free < 8
                 and not state.dead and G.HasFlag(companion, "g")
+            local dotR, dotG, dotB = r, g, b
+            if lowBags then dotR, dotG, dotB = 0.88, 0.70, 0.25 end
+            if state.dead then dotR, dotG, dotB = 0.88, 0.42, 0.42 end
+            if tab.dot then tab.dot:SetTexture(dotR, dotG, dotB, online and 1 or 0.3) end
+
             if lowBags then
                 card.merchantHint:Show()
             elseif card.merchantHint:IsShown() then
@@ -1194,6 +1481,16 @@ function G.Refresh()
             else
                 card.collectButton:GetFontString():SetTextColor(0.53, 0.53, 0.55)
             end
+            -- The card reports, the flyout edits, and both are painted from the last protocol lines
+            -- the server sent - so a click that failed to store shows what is actually in force.
+            card.ordersFrozen = stale or state.releasing
+            -- a pending choice the server has already stored is no longer pending
+            if card.rolePending and card.rolePending == ((G.Roles and G.Roles[companion.name]) or "auto") then
+                card.rolePending = nil
+            end
+            UpdateChips(card)
+            if ordersPopup and ordersPopup:IsShown() then UpdateOrders(card) end
+
             if online and not state.dead and not state.releasing then
                 card.trainButton:Show()
                 card.professionsButton:Show()
@@ -1202,69 +1499,12 @@ function G.Refresh()
                 card.professionsButton:Hide()
             end
 
-            if card.quietButton then
-                local quiet = G.Quiet and G.Quiet[companion.name]
-                card.quietButton:SetText("Quiet: " .. (quiet and "on" or "off"))
-                local text = card.quietButton:GetFontString()
-                if quiet then text:SetTextColor(1.0, 0.82, 0.30)
-                else text:SetTextColor(0.62, 0.62, 0.66) end
-            end
-
-            if card.engageButton then
-                local policy = (G.Engage and G.Engage[companion.name]) or "auto"
-                card.engageButton:SetText("Engage: " .. policy)
-                local text = card.engageButton:GetFontString()
-                if policy == "auto" then text:SetTextColor(0.62, 0.62, 0.66)
-                else text:SetTextColor(0.72, 0.82, 1.0) end
-            end
-
-            local tactics = G.CombatTactics and G.CombatTactics[companion.name]
-            local function showTactic(button, label, key)
-                local setting = tactics and tactics[key]
-                local stateLabel = setting == 0 and "Default" or setting == 1 and "Off" or
-                    setting == 2 and (key == "gap" and "When safe" or "On") or "Unavailable"
-                button:SetText(label .. ": " .. stateLabel)
-                EnableButton(button, setting ~= nil and not stale and not state.releasing)
-            end
-            showTactic(card.tankFirstButton, "Tank First", "tank")
-            showTactic(card.gapClosersButton, "Gap Closers", "gap")
-            showTactic(card.guardFlanksButton, "Guard Flanks", "flank")
-
-            -- The hunt switch is server-confirmed like the tactics above: the labels come from
-            -- the last "Hunt" line, never from what was clicked.
-            local hunt = G.QuestHunt and G.QuestHunt[companion.name]
-            if card.huntButton then
-                local mode = hunt and hunt.mode
-                local huntLabel = not hunt and "Unavailable"
-                    or mode == 1 and "Off" or mode == 2 and "On" or "Default"
-                card.huntButton:SetText("Hunt: " .. huntLabel)
-                local tint = card.huntButton:GetFontString()
-                if mode == 2 then tint:SetTextColor(1.0, 0.82, 0.30)
-                elseif mode == 1 then tint:SetTextColor(0.62, 0.62, 0.66)
-                else tint:SetTextColor(0.72, 0.82, 1.0) end
-                EnableButton(card.huntButton, hunt ~= nil and not stale and not state.releasing)
-
-                card.huntReachButton:SetText("Reach: " .. (hunt and hunt.reach or 0))
-                EnableButton(card.huntReachButton, hunt ~= nil and not stale and not state.releasing)
-            end
-
-            if card.optionsButton then
-                UpdateOptionsButton(card)
-            end
-
-            if card.roleButton and UpdateRoleRow then
-                -- a pending choice that the server has already stored is no longer pending
-                if card.rolePending and card.rolePending == ((G.Roles and G.Roles[companion.name]) or "auto") then
-                    card.rolePending = nil
-                end
-                UpdateRoleRow(card)
-            end
-
             card.primary:SetText(online and "Dismiss" or "Summon")
             card.primary:GetFontString():SetTextColor(online and 1 or 0.35, online and 0.82 or 1, 0.35)
             card.primary:ClearAllPoints()
             card.primary:SetPoint("TOPRIGHT", state.dead and -84 or -16, -14)
             if state.releasing then card.primary:Hide() else card.primary:Show() end
+
             if online and not state.dead and not state.releasing and companion.level > 0 and not G.HasFlag(companion, "s") then
                 card.levelButton:Show()
             else card.levelButton:Hide() end
@@ -1278,6 +1518,7 @@ function G.Refresh()
                 card.untrackButton:Show()
             end
             EnableButton(card.releaseButton, not stale)
+            UpdateMore(card, false)
 
         else
             card.companion = nil
@@ -1451,6 +1692,12 @@ local function CreateWindow()
             G.Refresh()
         end)
         tab:SetPoint("TOPLEFT", PAD + (i - 1) * 156, -HEADER_HEIGHT - 4)
+        -- a dot per companion, so a four-companion roster reads without opening each card:
+        -- class colour while it is in the world, amber when it wants attention, red when dead
+        tab.dot = tab:CreateTexture(nil, "ARTWORK")
+        tab.dot:SetSize(7, 7)
+        tab.dot:SetPoint("RIGHT", -8, 1)
+        tab.dot:SetTexture(0.5, 0.5, 0.5, 0.35)
         roster[i] = tab
     end
     CreateSupplyPopup()

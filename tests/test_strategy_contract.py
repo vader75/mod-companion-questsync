@@ -181,8 +181,8 @@ class FlankAggroGuard(unittest.TestCase):
 
 class Addon(unittest.TestCase):
     def test_the_card_offers_quiet(self):
-        self.assertIn("card.quietButton", UI)
-        self.assertIn('G.Run(".companionsync quiet " .. card.companion.name', UI)
+        self.assertIn("local function CycleQuiet(card)", UI)
+        self.assertIn('G.Run(".companionsync quiet " .. name', UI)
 
     def test_the_flag_is_parsed(self):
         self.assertIn('if flags:find(":q") then G.Quiet[name] = true end', CORE)
