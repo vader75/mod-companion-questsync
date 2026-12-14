@@ -1565,9 +1565,13 @@ local function CreateWindow()
     frame:SetScript("OnHide", function()
         G.SetSupplyCompanion(nil)
         RefreshSupply()
-        -- the options flyout is a sibling, not a child: hiding the window must take it too
-        optionsScope = nil
-        if optionsPopup then optionsPopup:Hide() end
+        -- the orders panel and the card menus are siblings, not children: hiding the window has to
+        -- take them too, or they outlive it on screen with nothing to anchor them
+        ordersScope, ordersFocus = nil, nil
+        if ordersPopup then ordersPopup:Hide() end
+        for _, card in ipairs(cards) do
+            if card.moreMenu then card.moreMenu:Hide() end
+        end
     end)
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", function(self)

@@ -214,6 +214,7 @@ def main() -> int:
             assert(G.Roles.Angren == "tank" and G.Roles.Bryn == "healer")
             assert(G.QuestHunt.Angren.mode == 2)
             assert(G.Options.Angren.produce == 2)
+            G.Toggle()          -- closing the window takes the orders panel and the card menus too
         """)
         print("PASS  two cards paint from the payloads alone, twice over")
         return 0
