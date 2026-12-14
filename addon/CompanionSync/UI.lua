@@ -1983,9 +1983,15 @@ boot:SetScript("OnEvent", function(self, event, arg1)
     -- One line, once per login, so "is it even loaded?" is answerable from chat instead of
     -- from guesswork: the addon version the client actually read, and whether the minimap
     -- button exists.
+    -- The line has to survive the client's own metadata cache: after a /reload the addon code is
+    -- new but the toc version the client reports can still be the one it read at login. When the
+    -- two disagree, say so here instead of letting the player wonder which build they have.
+    local stale = G.tocVersion and G.tocVersion ~= "?" and G.tocVersion ~= G.version
     DEFAULT_CHAT_FRAME:AddMessage(("|cffffc94dCompanion Sync|r |cff9d9d9dv%s|r loaded - "
-        .. "minimap button %s"):format(G.version,
-        launcher and "|cff20ff20ready|r" or "|cffff6a6aMISSING|r"))
+        .. "minimap button %s%s"):format(G.version,
+        launcher and "|cff20ff20ready|r" or "|cffff6a6aMISSING|r",
+        stale and (" |cff9d9d9d(the client's addon list still says " .. G.tocVersion
+            .. " - restart the client to refresh it)|r") or ""))
 
     -- Record what was actually built. "Not on the map" has cost us hours of guessing; the
     -- numbers below say whether the button exists, where it sits and what it is drawn over.
@@ -2038,6 +2044,18 @@ SlashCmdList["CSSTATE"] = function()
     DEFAULT_CHAT_FRAME:AddMessage(("|cffffc94dCompanion Sync|r launcher=%s minimap=%s parent=%s point=%s %.0f,%.0f shown=%s w=%s strata=%s alpha=%s")
         :format(s.launcher or "?", s.minimap or "?", s.parent or "?", s.point or "?",
                 s.x or 0, s.y or 0, tostring(s.shown), tostring(s.width), s.strata or "?", tostring(s.alpha)))
+end
+
+-- /csversion - which build is this, straight from the files the client just read
+SLASH_CSVERSION1 = "/csversion"
+SLASH_CSVERSION2 = "/wlcgversion"
+SlashCmdList["CSVERSION"] = function()
+    local toc = G.tocVersion or "?"
+    local note = (toc ~= "?" and toc ~= G.version)
+        and ("|cff9d9d9d - the client's addon list still says " .. toc
+             .. "; that cache is built at login, so restart the client to refresh it|r") or ""
+    DEFAULT_CHAT_FRAME:AddMessage(("|cffffc94dCompanion Sync|r build |cff20ff20%s|r from the toc%s")
+        :format(G.version, note))
 end
 
 -- If the server never says anything, say so once. A window whose buttons all do nothing is

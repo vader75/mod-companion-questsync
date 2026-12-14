@@ -32,10 +32,15 @@ local function TocVersion()
         return "?"
     end
 
-    return get(addonName, "Version") or "?"
+    local version = get(addonName, "Version")
+    return type(version) == "string" and version or "?"
 end
 
-G.version = TocVersion()
+-- Version.lua is written from the toc by the ship step. The client's addon metadata is built
+-- when it enumerates addons at login, so after /reload the toc can still report the version the
+-- client saw then - which is exactly how a shipped 2.19.0 kept announcing 2.14.0.
+G.version = type(G.BUILD) == "string" and G.BUILD or TocVersion()
+G.tocVersion = TocVersion()
 G.companions = {}
 G.stock = {}            -- ["race-class"] = free bodies
 G.releasing = {}

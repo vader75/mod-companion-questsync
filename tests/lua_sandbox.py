@@ -123,7 +123,7 @@ def main() -> int:
     g = lua.table()
     lua.globals().G_SHARED = g
 
-    for name in ("Core.lua", "UI.lua"):
+    for name in ("Version.lua", "Core.lua", "UI.lua"):
         source = (ADDON / name).read_text(encoding="utf-8")
         try:
             lua.execute(source, addon_name, g)

@@ -137,3 +137,15 @@ tabs keep their state dots; the six chips in each row fit inside the 616px padde
 | Gap-closer and tank-first gates as the server applies them | `test_combat_tactics_contract.py` |
 | Hunt/Reach realm row and legacy fallback | `test_quest_hunt_contract.py` |
 | Exact command per click, repaint from payload, gated chips disabled with their answer still visible, the signpost sentence naming them, a valid role producing no sentence at all, a priest's Role stepping to `healer` | `lua_sandbox.py` |
+
+## Which build is running
+
+The client builds its addon list - and the TOC version it reports - when it enumerates addons at
+login. A `/reload` re-reads Lua but can keep reporting the version the client saw then, which is
+how a shipped 2.19.0 went on announcing 2.14.0.
+
+So `Version.lua` carries the build string the addon reports about itself, written from the TOC by
+`tools/ship_addon.py` (never by hand - `tests/test_roles_contract.py` fails if the two drift, and if
+`Version.lua` is not the first file the TOC lists). The login line prints that build, and appends
+`(the client's addon list still says X - restart the client to refresh it)` when the two disagree.
+`/csversion` answers the same question at any time.

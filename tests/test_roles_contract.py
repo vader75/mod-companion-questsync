@@ -6,6 +6,7 @@ changing behaviour would be a surprise, not a feature.
 """
 
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -619,3 +620,26 @@ class ARefitNeedsOneSlotNotEight(unittest.TestCase):
         # the gear pass keeps its own reserve
         pass_ = SOURCE.split('uint32 RefreshLevelGear(Player* owner, Player* bot, bool specChanged)', 1)[1][:9000]
         self.assertIn('bot->GetFreeInventorySpace() < CompanionBagReserve', pass_)
+
+class ShippedVersion(unittest.TestCase):
+    """The client caches addon metadata at login, so the addon carries its own build string."""
+
+    ADDON = ROOT / "addon" / "CompanionSync"
+
+    def test_the_build_string_matches_the_toc(self):
+        toc = (self.ADDON / "CompanionSync.toc").read_text(encoding="utf-8")
+        declared = [l.split(":", 1)[1].strip() for l in toc.replace("\r\n", "\n").split("\n")
+                    if l.startswith("## Version:")]
+        self.assertEqual(len(declared), 1, "the toc must declare exactly one version")
+
+        built = (self.ADDON / "Version.lua").read_text(encoding="utf-8")
+        match = re.search(r'G\.BUILD = "([^"]+)"', built)
+        self.assertIsNotNone(match, "Version.lua must set G.BUILD")
+        self.assertEqual(match.group(1), declared[0],
+                         "Version.lua drifted from the toc - regenerate it in the ship step")
+
+    def test_version_lua_loads_before_core(self):
+        toc = (self.ADDON / "CompanionSync.toc").read_text(encoding="utf-8").replace("\r\n", "\n")
+        files = [l.strip() for l in toc.split("\n") if l.strip().endswith(".lua")]
+        self.assertEqual(files[0], "Version.lua", files)
+
