@@ -25,6 +25,15 @@ local function make_stub()
             if k == "Hide" then return function(self) self._shown = false end end
             if k == "SetText" then return function(self, value) self._text = value end end
             if k == "GetText" then return function(self) return self._text end end
+            -- width as the client would measure it: the height the string was set at, per character
+            if k == "GetStringWidth" then
+                return function(self)
+                    local size = rawget(self, "fontSize") or 12
+                    return #tostring(rawget(self, "_text") or "") * size * 0.55
+                end
+            end
+            if k == "SetFont" then return function(self, _, size) rawset(self, "fontSize", size) end end
+            if k == "GetFont" then return function(self) return "Fonts\\FRIZQT__.TTF", rawget(self, "fontSize") or 12, "" end end
             if k == "SetScript" then return function(self, kind, fn) self._scripts[kind] = fn; _FRAME_SCRIPTS[kind] = fn end end
             if k == "GetScript" then return function(self, kind) return self._scripts[kind] end end
             if k == "GetFontString" then
@@ -382,6 +391,27 @@ def main() -> int:
             assert(tip:find("Nothing to set here", 1, true), tip)
             assert(byId.mail.hover.mouseEnabled == false, "a usable chip kept the overlay's pointer")
             assert(byId.role.hover.mouseEnabled == false, "the flagged role chip should still be clickable")
+
+            -- full labels, not clipped ones: the font steps down until the string is inside the
+            -- chip, and "Every refusal" is the longest answer the rows have to carry
+            -- the fit rule itself: a string too wide for its slot steps down until it fits, and
+            -- stops at the legibility floor rather than vanishing
+            local probe = CreateFrame("Frame"):CreateFontString(nil, "OVERLAY")
+            G._FitText(probe, "Every refusal", 70, 12, 9)
+            assert(probe.fontSize < 12, "the fit rule did not scale a long string")
+            assert(probe:GetStringWidth() <= 70, "a scaled string still overflows")
+            G._FitText(probe, "On", 70, 12, 9)
+            assert(probe.fontSize == 12, "a short string was needlessly shrunk")
+
+            -- and no chip carries text wider than the slot it sits in
+            for _, chip in ipairs(card2.chips) do
+                assert(chip.caption.fontSize >= 8 and chip.caption.fontSize <= 10, chip.rowLabel)
+                assert(chip.value.fontSize >= 9 and chip.value.fontSize <= 12, chip.value:GetText())
+                assert(chip.value:GetStringWidth() <= chip.rowWidth - 16 + 0.01,
+                       chip.rowLabel .. ": " .. chip.value:GetText() .. " overflows its chip")
+                assert(chip.caption:GetStringWidth() <= chip.rowWidth - 14 + 0.01,
+                       chip.rowLabel .. " overflows its chip")
+            end
 
             -- a role below the talent gate is behaviour only, and the card must say that rather
             -- than let a player read "nothing happened" as a refusal

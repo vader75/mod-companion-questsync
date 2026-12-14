@@ -105,6 +105,28 @@ local function Wrap(fontString, width)
     return fontString
 end
 
+-- A chip is a fixed width, and a label that does not fit is a label nobody reads. Rather than
+-- clip, shrink: step the font down until the whole string is inside the chip, then stop at a floor
+-- so it stays legible. 3.3.5 measures a font string only after its text is set, so the order of
+-- SetText and GetStringWidth matters here.
+local FALLBACK_FONT = "Fonts\\FRIZQT__.TTF"
+
+local function FitText(fontString, text, maxWidth, baseSize, minSize)
+    local path, _, flags = fontString:GetFont()
+    path = type(path) == "string" and path or FALLBACK_FONT
+    flags = type(flags) == "string" and flags or ""
+    fontString:SetText(text)
+    local size = baseSize
+    fontString:SetFont(path, size, flags)
+    while size > minSize and fontString:GetStringWidth() > maxWidth do
+        size = size - 1
+        fontString:SetFont(path, size, flags)
+    end
+end
+
+-- test seam: the harness cannot reach a local, and the fit rule is worth pinning directly
+G._FitText = FitText
+
 local function Label(parent, text, x, y, width)
     local label = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     label:SetPoint("TOPLEFT", x, y)
@@ -774,7 +796,7 @@ local function CreateCard()
             GameTooltip:Show()
         end, false)
         chip:SetPoint("TOPLEFT", x, y)
-        chip:SetHeight(28)
+        chip:SetHeight(30)
         -- Two lines, each with a fixed height: a 10px name, the answer at 12px underneath. The
         -- heights matter - a name long enough to wrap used to print its second line straight over
         -- the answer, which is exactly what made the row look broken.
@@ -799,7 +821,7 @@ local function CreateCard()
         chip.value = chip:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         chip.value:SetPoint("TOPLEFT", 8, -15)
         chip.value:SetWidth(width - 16)
-        chip.value:SetHeight(13)
+        chip.value:SetHeight(14)
         chip.value:SetJustifyH("LEFT")
         chip.value:SetText("")
         -- A disabled Button can swallow its own mouse events, and a greyed chip with no tooltip is
@@ -827,7 +849,7 @@ local function CreateCard()
     card.chipTitleTwo = Label(card, "HOW IT BEHAVES", 16, -162)
     -- One sentence under the rows instead of five flags on them: which orders are not offered,
     -- and why, in the order the chips sit. This is the signpost the row was missing.
-    card.whyText = Label(card, "", 16, -207, 584)
+    card.whyText = Label(card, "", 16, -210, 584)
     card.whyText:SetHeight(26)
     -- widths spend the row: 586 = 616 usable minus five 6px gaps, in both rows
     local CHIP_ONE = { { "role", "Role", 96 }, { "hunt", "Hunt", 96 }, { "reach", "Reach", 96 },
@@ -878,7 +900,7 @@ local function CreateCard()
         G.RequestSupplyCatalog()
     end, "Refresh supplies - check what this companion has ready and what it can craft.")
     card.supplyRefresh:SetPoint("TOPLEFT", 360, -268)
-    card.supplyStatus = Label(card, "", 16, -238, 400)
+    card.supplyStatus = Label(card, "", 16, -240, 400)
     card.supplyStatus:SetHeight(16)
 
 
@@ -1001,9 +1023,15 @@ UpdateChips = function(card)
             if card.rowsStale then tone = tone * 0.78 end
         end
 
-        chip.caption:SetText(chip.rowLabel)
-        chip.tag:SetText(available and inherited and not card.rowsFrozen and "realm" or "")
-        chip.value:SetText(text)
+        local tag = available and inherited and not card.rowsFrozen and "realm" or ""
+        chip.tag:SetText(tag)
+        local room = chip.rowWidth - 14
+        if tag ~= "" then
+            local tagWidth = chip.tag:GetStringWidth()
+            if type(tagWidth) == "number" and tagWidth > 0 then room = room - tagWidth - 6 end
+        end
+        FitText(chip.caption, chip.rowLabel, room, 10, 8)
+        FitText(chip.value, text, chip.rowWidth - 16, 12, 9)
         chip.value:SetTextColor(tone, tone == 1.0 and 0.82 or tone, tone == 1.0 and 0.30 or (tone + 0.04))
         local usable = available and not card.rowsFrozen
         EnableButton(chip, usable)

@@ -8,7 +8,10 @@ five-second per-companion lock.
 
 ## What a chip can say
 
-A chip shows two lines and nothing else: the name in 10px, the answer at 12px underneath. It is
+A chip shows two lines and nothing else: the name in 10px, the answer at 12px underneath. Each
+line is measured after it is set and its font steps down a point at a time until the whole string
+is inside the chip (floors: 8px for the name, 9px for the answer); a `realm` tag takes its width
+out of the name's room first. Nothing on a chip is clipped mid-word any more. It is
 either usable or it is not, and **the reason lives in one sentence under the rows**, not in a flag
 on every chip:
 
