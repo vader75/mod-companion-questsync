@@ -9,13 +9,14 @@ value you had to hover to read.
 
 | Before | Now | Why |
 | --- | --- | --- |
-| One button per setting, spread over three rows | Two rows of **chips** that report the value and open the panel on that row | A setting you cannot read is a setting you have to click to discover |
+| One button per setting, spread over three rows | Two **captioned** rows of chips - *What it should do*, *How it behaves* - that report the value and open the panel on that row | A setting you cannot read is a setting you have to click to discover; the captions say what the two rows have in common |
 | Six-row **Options** flyout, separate from the rest | **All orders** panel: thirteen answers in three groups (what it should do / how it behaves / how it fights) | One place for every answer; a new setting costs a row, not a button and 22px of card |
 | `Tank First`, `Gap Closers`, `Guard Flanks` as three buttons | The same three rows inside the panel, under *In a fight* | Same answers, one group |
 | `Map`, `Train`, `Teach skills`, `Level`, `Untrack`, `Release`: six buttons | One **⋯** menu in the bottom-right corner | These are clicked monthly; the card is for what changes while you play |
 | Role chosen then applied by an adjacent **Apply** button | Role row stages it (`tank > dps`), **Apply role** sits in the panel footer with the window countdown | The two-step decision stays two-step, without a second button on the card |
 | No roster-level status | A dot on each roster tab: class colour in the world, amber for attention, red for dead | Four companions are readable without opening four cards |
-| `Options ·N` | **All orders ·N** | The badge counts every answer the companion owns, not just the six options |
+| `Options ·N` | **All orders ·N ›** | The badge counts every answer the companion owns, not just the six options |
+| `SUPPLIES` dropdown, `Take / Craft`, `Refresh supplies` stacked over two loose lines, `Summon` up in the header | One **errands strip** along the bottom: the status line, then `Choose supply - Take / Craft - Refresh`, with **⋯** and **Summon / Dismiss** at its right end | The bottom of the card is where the errand lives; the header belongs to who the companion is |
 
 ## The rule underneath
 
@@ -24,8 +25,10 @@ chip and the panel row cannot drift: a chip is not a second implementation, it i
 asked in less space. Every value comes from the last protocol line the server sent - never from the
 click - so a value that failed to store shows what is actually in force on the next refresh.
 
-Colour is the inheritance signal: grey = the realm answers, grey text in the panel = the realm's own
-value is named beside it, gold/white = this companion's own answer, dimmed = not available yet.
+Colour is the inheritance signal: grey = the realm answers, a small slate `realm` word on the chip
+says so outright, gold/white = this companion's own answer, dimmed = not available yet. Each chip
+prints the value that is actually in force - the realm's, when it inherits - so nothing on the card
+reads as "Default" and stops there.
 
 ## What the tests pin
 

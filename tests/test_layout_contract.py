@@ -122,7 +122,7 @@ class CardLayout(unittest.TestCase):
 
         # the literal anchor has to agree with the arithmetic above, or the row overlaps itself
         first_row = spans["CHIP_ONE"] - 6 - 150
-        self.assertIn('card.ordersButton:SetPoint("TOPLEFT", %d, -132)' % (16 + first_row + 6), UI)
+        self.assertIn('card.ordersButton:SetPoint("TOPLEFT", %d, -140)' % (16 + first_row + 6), UI)
 
 
 class HeaderLayout(unittest.TestCase):

@@ -129,7 +129,7 @@ class SupplyPicker(unittest.TestCase):
         self.click('Potion de soins: mineure  ·  Can craft')
         self.click('Craft supply')
         self.request('make', item=118)
-        self.assertFalse(self.button('Refresh supplies').enabled)
+        self.assertFalse(self.button('Refresh').enabled)
         self.assertEqual(len(self.env.requests), 2)
 
     def test_only_current_system_reply_can_complete_the_catalog(self):
@@ -153,7 +153,7 @@ class SupplyPicker(unittest.TestCase):
         catalog = self.catalog()
         self.deliver(f'Supply result {catalog}:The companion is busy.')
         self.assertTrue(self.status('The companion is busy.'))
-        self.assertTrue(self.button('Refresh supplies').enabled)
+        self.assertTrue(self.button('Refresh').enabled)
         self.deliver(f'Supply end {catalog} 0')
         self.assertTrue(self.status('The companion is busy.'))
 
@@ -166,7 +166,7 @@ class SupplyPicker(unittest.TestCase):
         self.deliver(f'Supply end {catalog} 2')
         self.assertTrue(self.status('Incomplete supply catalog'))
         self.advance(2)
-        self.click('Refresh supplies')
+        self.click('Refresh')
         catalog = self.request('catalog')
         for i in range(1, 66):
             self.deliver(f'Supply row {catalog} {i} {1000 + i} bag 1:Item {i:02}')
@@ -199,7 +199,7 @@ class SupplyPicker(unittest.TestCase):
         self.assertTrue(self.status('No supply catalog reply'))
         self.deliver(f'Supply end {nonce} 0')
         self.assertTrue(self.status('No supply catalog reply'))
-        self.assertTrue(self.button('Refresh supplies').enabled)
+        self.assertTrue(self.button('Refresh').enabled)
 
     def test_action_reply_is_dropped_after_roster_switch_and_return(self):
         nonce = self.catalog()

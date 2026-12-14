@@ -26,6 +26,7 @@ local COL_MUTED = "|cff9d9d9d"
 local COL_GOOD  = "|cff20ff20"
 local COL_WARN  = "|cffffd200"
 local COL_BAD   = "|cffff6a6a"
+local COL_TAG   = "|cff6b7d8a"   -- the small word that says an answer is the realm's
 local COL_RESET = "|r"
 
 local frame, cards, roster, addPanel, selectedName
@@ -653,7 +654,7 @@ local function CreateCard()
     card.autoBadge:Hide()
     card.quests = Label(card, "", 16, -77, 192)
     card.bags = Label(card, "", 440, -77, 192)
-    card.merchantHint = Label(card, "Stop by a merchant", 440, -132, 192)
+    card.merchantHint = Label(card, "Stop by a merchant", 16, -206, 300)
     card.merchantHint:Hide()
 
     -- the whole card responds to the cursor, so the row under it is obviously the one the
@@ -695,7 +696,7 @@ local function CreateCard()
         if not card.companion then return end
         G.Action(G.HasFlag(card.companion, "o") and "dismiss" or "summon", card.companion.name)
     end, "Call this companion out, or send it away. It stays bound either way.")
-    card.primary:SetPoint("TOPRIGHT", -16, -14)
+    card.primary:SetPoint("TOPLEFT", 548, -268)
 
     -- Chips report; the flyout edits. Each chip says what this companion will do right now and opens
     -- the orders flyout on its own row, so no setting is a switch you cannot also read. The five here
@@ -724,7 +725,10 @@ local function CreateCard()
         card.chips[#card.chips + 1] = chip
     end
 
-    -- 616px of usable card width, in two rows: what it should do, then how it behaves.
+    -- 616px of usable card width, in two labelled zones: what it should do, then how it behaves. The
+    -- captions are the whole reason the rows read as two answers rather than one long list.
+    card.chipTitleOne = Label(card, "WHAT IT SHOULD DO", 16, -124)
+    card.chipTitleTwo = Label(card, "HOW IT BEHAVES", 16, -164)
     local CHIP_ONE = { { "role", "Role", 100 }, { "hunt", "Hunt", 116 },
                        { "handin", "Hand-in", 118 }, { "mail", "Mail", 108 } }
     local CHIP_TWO = { { "engage", "Engage", 136 }, { "whispers", "Whispers", 168 },
@@ -732,12 +736,12 @@ local function CreateCard()
 
     local x = 16
     for _, spec in ipairs(CHIP_ONE) do
-        AddChip(spec[1], spec[2], spec[3], x, -132)
+        AddChip(spec[1], spec[2], spec[3], x, -140)
         x = x + spec[3] + 6
     end
     x = 16
     for _, spec in ipairs(CHIP_TWO) do
-        AddChip(spec[1], spec[2], spec[3], x, -162)
+        AddChip(spec[1], spec[2], spec[3], x, -180)
         x = x + spec[3] + 6
     end
 
@@ -753,7 +757,7 @@ local function CreateCard()
         GameTooltip:AddLine("Every answer this companion can give: what it should do, how it behaves, " ..
             "and how it fights. The rows open here at whatever is in force right now.", 0.85, 0.85, 0.85, true)
     end, false)
-    card.ordersButton:SetPoint("TOPLEFT", 482, -132)
+    card.ordersButton:SetPoint("TOPLEFT", 482, -140)
     card.ordersButton:SetHeight(20)
 
     card.collectButton = Button(card, "Collect delivery", 112, function()
@@ -762,7 +766,7 @@ local function CreateCard()
     end, "Stand nearby and out of combat to collect what this companion has ready. You still accept the trade.")
     card.collectButton:SetPoint("TOPLEFT", 476, -100)
 
-    card.supplyPicker = Button(card, "Choose supply  ▾", 300, function()
+    card.supplyPicker = Button(card, "Choose supply  ▾", 220, function()
         local supply = G.supply
         if not (supply and CanSupply(card.companion) and supply.name == card.companion.name) then return end
         if not supply.rows or #supply.rows == 0 then
@@ -773,22 +777,22 @@ local function CreateCard()
             RefreshSupply()
         end
     end, "See this companion's spare items and supported recipes.")
-    card.supplyPicker:SetPoint("TOPLEFT", 16, -226)
-    card.supplyPicker:GetFontString():SetWidth(284)
+    card.supplyPicker:SetPoint("TOPLEFT", 16, -268)
+    card.supplyPicker:GetFontString():SetWidth(204)
     card.supplyPicker:GetFontString():SetHeight(14)
-    card.supplyAction = Button(card, "Take / Craft", 118, function()
+    card.supplyAction = Button(card, "Take / Craft", 112, function()
         if not (G.supply and CanSupply(card.companion) and G.supply.name == card.companion.name) then return end
         G.RequestSupplyItem(supplyChoice)
     end, "Ask for the selected item. Crafting uses carried materials and makes one batch. You accept the trade.", true)
-    card.supplyAction:SetPoint("TOPLEFT", 322, -226)
-    card.supplyRefresh = Button(card, "Refresh supplies", 126, function()
+    card.supplyAction:SetPoint("TOPLEFT", 242, -268)
+    card.supplyRefresh = Button(card, "Refresh", 96, function()
         if not (G.supply and CanSupply(card.companion) and G.supply.name == card.companion.name) then return end
         supplyOpen, supplyOffset = false, 0
         G.RequestSupplyCatalog()
-    end, "Check this companion's current supplies and crafting availability.")
-    card.supplyRefresh:SetPoint("TOPLEFT", 446, -226)
-    card.supplyStatus = Label(card, "", 16, -253, WIDTH - 4 * PAD)
-    card.supplyStatus:SetHeight(22)
+    end, "Refresh supplies - check what this companion has ready and what it can craft.")
+    card.supplyRefresh:SetPoint("TOPLEFT", 360, -268)
+    card.supplyStatus = Label(card, "", 16, -246, 400)
+    card.supplyStatus:SetHeight(16)
 
 
     -- Housekeeping and the exit. These were six buttons on the card - two of them destructive - for
@@ -849,7 +853,7 @@ local function CreateCard()
     card.moreButton = Button(card, "\226\128\166", 30, function()
         if card.moreMenu:IsShown() then card.moreMenu:Hide() else UpdateMore(card, true) end
     end, "More: map, train, teach skills, level, untrack and release.", false)
-    card.moreButton:SetPoint("BOTTOMRIGHT", -12, -12)
+    card.moreButton:SetPoint("TOPLEFT", 462, -268)
     card.moreMenu:Hide()
 
     return card
@@ -973,7 +977,9 @@ UpdateChips = function(card)
     for _, chip in ipairs(card.chips) do
         chip.companion = companion
         local value, inherited, _, _, available, effective = OrderState(card, chip.rowId)
-        chip:SetText(chip.rowLabel .. "   " .. (effective or value))
+        local text = chip.rowLabel .. "  " .. (effective or value)
+        if inherited then text = text .. " " .. COL_TAG .. "realm" .. COL_RESET end
+        chip:SetText(text)
 
         local text = chip:GetFontString()
         if not available or card.ordersFrozen then
@@ -987,7 +993,7 @@ UpdateChips = function(card)
     end
 
     local own = OwnAnswers(card)
-    card.ordersButton:SetText("All orders" .. (own > 0 and (" \194\183" .. own) or ""))
+    card.ordersButton:SetText("All orders" .. (own > 0 and (" \194\183" .. own) or "") .. "  \226\128\186")
     local tint = card.ordersButton:GetFontString()
     if own > 0 then tint:SetTextColor(1.0, 0.82, 0.30) else tint:SetTextColor(0.62, 0.62, 0.66) end
     EnableButton(card.ordersButton, true)
@@ -1512,7 +1518,7 @@ function G.Refresh()
             card.primary:SetText(online and "Dismiss" or "Summon")
             card.primary:GetFontString():SetTextColor(online and 1 or 0.35, online and 0.82 or 1, 0.35)
             card.primary:ClearAllPoints()
-            card.primary:SetPoint("TOPRIGHT", state.dead and -84 or -16, -14)
+            card.primary:SetPoint("TOPLEFT", 548, -268)
             if state.releasing then card.primary:Hide() else card.primary:Show() end
 
             if online and not state.dead and not state.releasing and companion.level > 0 and not G.HasFlag(companion, "s") then
