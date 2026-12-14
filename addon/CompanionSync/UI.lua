@@ -441,6 +441,14 @@ local ROLE_HINTS = {
     support = "buffs and off-heals",
 }
 
+--- Close the list and its catcher together: hiding only the frame leaves a full-screen click
+--- catcher up, which is a window that silently eats clicks - worse than the menu that would not shut.
+local function CloseRoleMenu(card)
+    if not (card and card.roleMenu) then return end
+    if card.roleMenu.catcher then card.roleMenu.catcher:Hide() end
+    card.roleMenu:Hide()
+end
+
 --- List the roles this class can carry, mark the one it is on, and send exactly what was clicked.
 local function OpenRoleMenu(card)
     local companion = card and card.companion
@@ -463,6 +471,9 @@ local function OpenRoleMenu(card)
         G.OnServerMessage("the last role change is still settling - a moment")
         return
     end
+
+    if G.openRoleCard and G.openRoleCard ~= card then CloseRoleMenu(G.openRoleCard) end
+    G.openRoleCard = card
 
     for i, button in ipairs(card.roleMenu.rows) do
         local role = list[i]
@@ -496,7 +507,9 @@ local function OpenRoleMenu(card)
     end
     card.roleMenu:SetHeight(26 + #list * 22)
     card.roleMenu:ClearAllPoints()
-    card.roleMenu:SetPoint("TOPLEFT", card, "TOPLEFT", 14, -158)
+    local anchor = card.roleChip or card
+    card.roleMenu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+    card.roleMenu.catcher:Show()
     card.roleMenu:Show()
 end
 
@@ -903,6 +916,7 @@ local function CreateCard()
         chip.rowLabel = label
         chip.rowWidth = width
         card.chips[#card.chips + 1] = chip
+        if id == "role" then card.roleChip = chip end
     end
 
     -- 616px of usable card width, in two labelled zones: what it should do, then how it behaves. The
@@ -936,10 +950,23 @@ local function CreateCard()
     -- was meant, and the guess is invisible - which is how a priest came to be asked for "tank" and
     -- refused as unsupported. The chip opens this list instead: the class's own ladder, the current
     -- answer marked, and one line saying when the change actually lands.
-    card.roleMenu = CreateFrame("Frame", nil, card)
-    card.roleMenu:SetFrameStrata("FULLSCREEN_DIALOG")
+    -- Parented to UIParent at TOOLTIP strata, not to the card: a menu left as a child of the card
+    -- was drawn underneath the chips beside it, so a click on a row landed on the chip behind and
+    -- the list stayed open. Nothing inside the window can cover this one.
+    card.roleMenu = CreateFrame("Frame", nil, UIParent)
+    card.roleMenu:SetFrameStrata("TOOLTIP")
+    card.roleMenu:SetFrameLevel(200)
     card.roleMenu:SetWidth(250)
     card.roleMenu:EnableMouse(true)
+    -- any click outside closes the list, and the catcher swallows that click so it cannot also
+    -- press whatever it was that the player meant to dismiss
+    card.roleMenu.catcher = CreateFrame("Button", nil, UIParent)
+    card.roleMenu.catcher:SetAllPoints(UIParent)
+    card.roleMenu.catcher:SetFrameStrata("TOOLTIP")
+    card.roleMenu.catcher:SetFrameLevel(199)
+    card.roleMenu.catcher:EnableMouse(true)
+    card.roleMenu.catcher:SetScript("OnClick", function() card.roleMenu:Hide() end)
+    card.roleMenu:SetScript("OnHide", function(self) if self.catcher then self.catcher:Hide() end end)
     local roleMenuSkin = Chrome("SkinMenuBackground")
     if roleMenuSkin then
         roleMenuSkin(card.roleMenu, "bg")
@@ -957,7 +984,7 @@ local function CreateCard()
     for i = 1, 6 do
         local button = Button(card.roleMenu, "", 234, function(self)
             local chosen = self.sendRole
-            card.roleMenu:Hide()
+            CloseRoleMenu(card)
             if not (type(chosen) == "string" and chosen ~= "" and card.companion) then return end
             local name = card.companion.name
             G.RoleLockAt = G.RoleLockAt or {}

@@ -273,7 +273,7 @@ def main() -> int:
                     assert(CHAT_COMMANDS[#CHAT_COMMANDS] == expected[chip.rowId],
                            chip.rowId .. " emitted " .. tostring(CHAT_COMMANDS[#CHAT_COMMANDS]))
                     for _, f in ipairs(_CREATED) do
-                        assert(not (f._strata == "FULLSCREEN_DIALOG" and f:IsShown()),
+                        assert(not ((f._strata == "FULLSCREEN_DIALOG" or f._strata == "TOOLTIP") and f:IsShown()),
                                "chip opened a popup: " .. tostring(chip.rowId))
                     end
                 end
@@ -405,6 +405,7 @@ def main() -> int:
                 assert(CHAT_COMMANDS[#CHAT_COMMANDS] == ".companionsync role Vesna " .. role,
                        role .. " sent " .. tostring(CHAT_COMMANDS[#CHAT_COMMANDS]))
                 assert(not menu:IsShown(), "the role list stayed open after choosing " .. role)
+                assert(not menu.catcher:IsShown(), "the click catcher stayed up after a choice")
             end
 
             assert(byId.gap.enabled == false, "gap closers offered to a priest")

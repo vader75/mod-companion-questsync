@@ -169,6 +169,10 @@ The Role chip now opens a short list under the card:
   companion is on - but greyed, reading "not a Priest role - the server refuses it", and not sendable
 - the header says "Applies when it is out of combat", so the wait is expected rather than read as
   a broken click
+- the list is parented to `UIParent` at `TOOLTIP` strata, not to the card: a child of the card was
+  drawn *underneath* the chips beside it, so a click on a row landed on the chip behind and the
+  list stayed open. A full-screen click catcher sits under it and closes it on any click outside -
+  and swallows that click, so a click meant to dismiss the list cannot also press a chip
 
 Choosing a row sends exactly that role once, marks the chip settling for 5s, and answers
 "asked for healer - a role settles out of combat" in the window's notice line. The server's own
