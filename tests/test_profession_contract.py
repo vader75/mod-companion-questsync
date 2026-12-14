@@ -44,7 +44,8 @@ class ProfessionContract(unittest.TestCase):
         self.assertIn("CanStoreNewItem", section("static bool CraftReagentGrantable(", "// Prefer the best eligible recipe"))
 
     def test_auto_produce_blocks_combat_independently_of_sync_configuration(self):
-        self.assertIn('if (g_cfg.autoProduce && CanManageBags(owner, bot))', SOURCE)
+        # AutoProduce is one companion's habit now, so the gate asks that companion first.
+        self.assertIn('if (EffectiveAutoProduce(botGuid) && CanManageBags(owner, bot))', SOURCE)
         gate = section('bool CanManageBags(', 'uint32 SellManagedJunk(')
         for actor in ('owner', 'bot'):
             self.assertIn(f'!{actor}->IsInCombat()', gate)

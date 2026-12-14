@@ -98,7 +98,7 @@ class ManagedInventory(unittest.TestCase):
                         pins.index("char const style = giver ? 'h' : ready ? 'u' : 'p';"))
 
     def test_the_lead_me_whisper_says_where_to_go(self):
-        block = SOURCE.split('if (!giver && g_cfg.handInMode == 2', 1)[1].split('continue;', 1)[0]
+        block = SOURCE.split('if (!giver && handInMode == 2', 1)[1].split('continue;', 1)[0]
         self.assertIn('ZoneName(spot.zone)', block)
         self.assertIn('MapCoords(spot.x, spot.y, spot.zone)', block)
         self.assertIn('" (" + coords + ")"', block)

@@ -84,7 +84,10 @@ class HandInContract(unittest.TestCase):
 
     def test_module_hand_ins_use_only_the_native_chosen_giver_path(self):
         turnin = SOURCE.split('void DeliverHandIns(', 1)[1].split('bool CanManageBags(', 1)[0]
-        self.assertIn('g_cfg.handInMode == 0)\n            return;', turnin)
+        # The gate is still the realm's HandInMode, read through the companion's own answer so
+        # the Options panel can switch hand-ins off for one companion without touching the conf.
+        self.assertIn('uint8 const handInMode = EffectiveHandInMode(bot->GetGUID().GetCounter());', turnin)
+        self.assertIn('handInMode == 0)\n            return;', turnin)
         self.assertIn('HandleQuestgiverChooseRewardOpcode(request)', turnin)
         self.assertNotIn('HandleCommand(CHAT_MSG_WHISPER, "r", owner)', turnin)
 

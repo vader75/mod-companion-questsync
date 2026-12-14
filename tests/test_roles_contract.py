@@ -476,7 +476,7 @@ class SpecLineTravelsWithRoles(unittest.TestCase):
     def test_no_call_site_sends_roles_alone(self):
         self.assertNotIn('SendProtocolLine(player, "Roles " + RoleLine(ownerGuid));', SOURCE)
         self.assertNotIn('SendProtocolLine(owner, "Roles " + roles);', SOURCE)
-        self.assertEqual((SOURCE + WORKFLOW).count("SendRoleAndSpecLines("), 5)   # 1 definition + 4 sites
+        self.assertEqual((SOURCE + WORKFLOW).count("SendRoleAndSpecLines("), 6)   # definition + 4 sites + the options reply
 
     def test_the_line_says_why_nothing_moved(self):
         body = function_body("    std::string SpecLine(uint32 ownerGuid)")
@@ -573,8 +573,10 @@ class TheLogDoesNotSayTheSameThingTwice(unittest.TestCase):
     def test_a_class_quest_is_never_whispered_as_an_ask(self):
         refusal = SOURCE.split('void NotifyRefusal(Player* owner, Player* bot, Quest const* quest, Refusal const& refusal)', 1)[1][:1200]
         self.assertIn('if (refusal.expected)', refusal)
-        self.assertLess(refusal.index('if (refusal.expected)'), refusal.index('bool const wanted = g_cfg.notifySkipped >= 2;'))
-        self.assertIn('bool const wanted = g_cfg.notifySkipped >= 2;', refusal)
+        # Whispers is the companion's own answer where it has one, the realm's where it does not.
+        wanted = 'bool const wanted = EffectiveWhisperLevel(bot->GetGUID().GetCounter()) >= 2;'
+        self.assertLess(refusal.index('if (refusal.expected)'), refusal.index(wanted))
+        self.assertIn(wanted, refusal)
 
     def test_a_permanent_refusal_is_logged_once_per_quest(self):
         """A class or race lock never changes, so the line was the same sentence every pass -

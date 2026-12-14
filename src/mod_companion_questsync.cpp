@@ -1014,6 +1014,7 @@ namespace
     }
 
     void PurgeHuntState(uint32 botGuid);   // src/QuestHunt.inc
+    void ForgetCompanionOptions(uint32 botGuid);   // src/CompanionOptions.inc
 
     void PurgeCompanionState(uint32 botGuid)
     {
@@ -1022,6 +1023,7 @@ namespace
         g_groundStall.erase(botGuid);
         g_gatherPending.erase(botGuid);
         PurgeHuntState(botGuid);          // the hunt's lease and "already said" stamps
+        ForgetCompanionOptions(botGuid);  // the options row outlives the body; the cache must not
 
         // guids are pooled: a stale ready-timer would hand the next body's quest in early
         for (auto itr = g_readyAt.begin(); itr != g_readyAt.end();)
@@ -1496,6 +1498,24 @@ namespace
     bool HasActiveGapCloserOverride(Player* bot);
     void SendCombatTactics(Player* owner, uint32 ownerGuid);
     void SendQuestHunt(Player* owner, uint32 ownerGuid);
+    // src/CompanionOptions.inc: per-companion switches written by the Options panel.
+    struct CompanionOptionRule;
+    bool CompanionOptionColumnsPresent();
+    CompanionOptionRule CompanionOptionsFor(uint32 botGuid);
+    uint16 OptionDigit(uint16 packed, uint16 place);
+    uint8 EffectiveWhisperLevel(uint32 botGuid);
+    uint8 EffectiveHandInMode(uint32 botGuid);
+    bool EffectiveAutoProduce(uint32 botGuid);
+    bool EffectiveAutoTrade(uint32 botGuid);
+    bool EffectiveMailHome(uint32 botGuid);
+    std::string CompanionFormation(Player* owner, Player* bot);
+    bool SetCompanionOption(uint32 ownerGuid, uint32 botGuid, uint16 place, uint8 digit);
+    bool SetCompanionFormation(uint32 ownerGuid, uint32 botGuid, std::string const& preset);
+    void ForgetCompanionOptions(uint32 botGuid);
+    int OptionDigitFromWord(uint16 place, std::string const& word);
+    char const* OptionWords(uint16 place);
+    void SendCompanionOptions(Player* owner, uint32 ownerGuid);
+    std::string CompanionOptionsSummary(uint32 ownerGuid, uint32 botGuid);
     // a live hunt is a fight the engagement policy must not smother with passive
     bool HuntHoldsEngage(Player* bot);
     void ReleaseHuntLease(uint32 botGuid);
@@ -2409,6 +2429,7 @@ namespace
             SendProtocolLine(target, "Specs " + specs);
         SendCombatTactics(target, ownerGuid);
         SendQuestHunt(target, ownerGuid);
+        SendCompanionOptions(target, ownerGuid);
     }
 
     /// Re-assert every owned companion's role, throttled.
@@ -3153,7 +3174,7 @@ namespace
             return;
         }
 
-        bool const wanted = g_cfg.notifySkipped >= 2;
+        bool const wanted = EffectiveWhisperLevel(bot->GetGUID().GetCounter()) >= 2;
         if (!wanted)
             return;
 
@@ -4212,7 +4233,7 @@ namespace
     /// persists until somebody moves.
     void ReportPosition(Player* owner, Player* bot)
     {
-        if (g_cfg.notifySkipped < 2)
+        if (EffectiveWhisperLevel(bot->GetGUID().GetCounter()) < 2)
             return;
 
         uint32 const botGuid = bot->GetGUID().GetCounter();
@@ -4390,7 +4411,7 @@ namespace
 
             g_repairing[bot->GetGUID().GetCounter()].insert(questId);
 
-            if (g_cfg.notifySkipped >= 2)
+            if (EffectiveWhisperLevel(bot->GetGUID().GetCounter()) >= 2)
                 Note(owner, 2, "Could we help each other finish '" + quest->GetTitle() +
                                "' before moving on? I still owe " + DescribeMissingItems(bot, quest) +
                                " - I will gather them as we go, then I can hand it in.");
@@ -4410,7 +4431,7 @@ namespace
 
             if (bot->GetQuestStatus(*itr) == QUEST_STATUS_COMPLETE && DescribeMissingItems(bot, quest).empty())
             {
-                if (g_cfg.notifySkipped >= 2)
+                if (EffectiveWhisperLevel(bot->GetGUID().GetCounter()) >= 2)
                     SayToOwner(bot, owner, "I have everything for '" + quest->GetTitle() +
                                           "' now - handing it in. Thanks for the help!");
 
@@ -4633,7 +4654,7 @@ namespace
     /// items are gathered, and the queue above guarantees it is not dropped.
     void NudgeForHelp(Player* owner, Player* bot)
     {
-        if (g_cfg.notifySkipped < 2)
+        if (EffectiveWhisperLevel(bot->GetGUID().GetCounter()) < 2)
             return;
 
         uint32 const botGuid = bot->GetGUID().GetCounter();
@@ -5120,7 +5141,8 @@ namespace
         if (!owner || !bot)
             return std::string();
 
-        std::string const preset = FormationFor(owner);
+        // A companion's own preset wins over the party one the header sets.
+        std::string const preset = CompanionFormation(owner, bot);
         if (preset == "off")
             return std::string();
 
@@ -6683,9 +6705,11 @@ namespace
 
     void DeliverHandIns(Player* owner, Player* bot)
     {
+        // This companion's own hand-in answer, or the realm's when it has none.
+        uint8 const handInMode = EffectiveHandInMode(bot->GetGUID().GetCounter());
         if (!IsControlledCompanion(bot, owner) || !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() ||
             bot->IsBeingTeleported() || bot->GetTransport() || bot->GetVehicle() || owner->IsInCombat() ||
-            g_cfg.handInMode == 0)
+            handInMode == 0)
             return;
 
         uint32 const nowTs = static_cast<uint32>(time(nullptr));
@@ -6720,7 +6744,7 @@ namespace
                 continue;
 
             float const dist = bot->GetDistance(spot.x, spot.y, spot.z);
-            if (!giver && g_cfg.handInMode == 2 && dist > g_cfg.handInNear)
+            if (!giver && handInMode == 2 && dist > g_cfg.handInNear)
             {
                 // The companion can finish the hand-in itself, but only where a player
                 // could too: in reach of the giver, not across half the map. Beyond the
@@ -7827,7 +7851,8 @@ namespace
 
     void TryCuratedMail(Player* owner, Player* bot)
     {
-        if (!g_cfg.mailHome || !CanManageBags(owner, bot) || owner->isMoving() || bot->isMoving())
+        if (!EffectiveMailHome(bot->GetGUID().GetCounter()) || !CanManageBags(owner, bot) || owner->isMoving() ||
+            bot->isMoving())
             return;
         uint32 const ownerGuid = owner->GetGUID().GetCounter();
         uint32 const now = uint32(time(nullptr));
@@ -7836,7 +7861,8 @@ namespace
             return;
 #ifdef AC_TRADE_OFFER_GUARD
         auto const lastOffer = g_lastAutoTrade.find(ownerGuid);
-        if (g_cfg.autoTrade && lastOffer != g_lastAutoTrade.end() && now - lastOffer->second < Timing::MailAfterOffer)
+        if (EffectiveAutoTrade(bot->GetGUID().GetCounter()) && lastOffer != g_lastAutoTrade.end() &&
+            now - lastOffer->second < Timing::MailAfterOffer)
             return;
 #endif
         ObjectGuid const mailbox = MailboxNearby(bot);
@@ -7958,7 +7984,7 @@ namespace
     /// quest be re-accepted every pass. Saying it once is better than a loop.
     void NotifyOutgrown(Player* owner, Player* bot, Quest const* quest)
     {
-        if (g_cfg.notifySkipped < 2)
+        if (EffectiveWhisperLevel(bot->GetGUID().GetCounter()) < 2)
             return;
 
         std::set<uint32>& seen = g_notified[bot->GetGUID().GetCounter()];
@@ -8589,7 +8615,7 @@ namespace
         // the stand-in trip supplies) into the useful thing, silently - the products
         // land in bags; curated surplus may be delivered later.
         // The Produce button stays for the moment the report itself is wanted.
-        if (g_cfg.autoProduce && CanManageBags(owner, bot))
+        if (EffectiveAutoProduce(botGuid) && CanManageBags(owner, bot))
         {
             uint32& lastAuto = g_lastAutoProduce[botGuid];
             uint32 const now = uint32(time(nullptr));
@@ -8628,7 +8654,7 @@ namespace
             }
         }
 #ifdef AC_TRADE_OFFER_GUARD
-        if (g_cfg.autoTrade && CanOfferTownDelivery(owner, bot))
+        if (EffectiveAutoTrade(bot->GetGUID().GetCounter()) && CanOfferTownDelivery(owner, bot))
         {
             uint32& lastAttempt = g_lastAutoTradeAttempt[owner->GetGUID().GetCounter()];
             uint32 const now2 = uint32(time(nullptr));
@@ -10602,6 +10628,7 @@ namespace
 
 #include "CombatTactics.inc"
 #include "QuestHunt.inc"
+#include "CompanionOptions.inc"
 #include "PoolStock.inc"
 
 class CompanionQuestSyncWorldScript : public WorldScript
@@ -11385,6 +11412,88 @@ public:
         return true;
     }
 
+    /// .companionsync options                                   - repaint the card's options
+    /// .companionsync options <companion> <key> <value>
+    ///
+    /// Five switches and one preset, stored per companion. "default" is the realm's own answer,
+    /// so a companion can always be put back exactly where the conf left it - which is why the
+    /// card can show a value nobody clicked and no state can drift.
+    static bool HandleOptionsCommand(ChatHandler* handler, char const* args)
+    {
+        CommandReplyScope replies(handler);
+        Player* owner = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+        if (!owner)
+            return false;
+
+        uint32 const ownerGuid = owner->GetGUID().GetCounter();
+        auto const parts = SplitArgs(args, 3);
+        if (parts.empty())
+        {
+            SendCompanionOptions(owner, ownerGuid);
+            return true;
+        }
+        if (parts.size() < 3)
+        {
+            handler->PSendSysMessage("Use options <companion> formation|whispers|handin|produce|trade|mail "
+                                     "default|...");
+            return true;
+        }
+
+        uint32 const guid = ResolveOwnedCompanion(ownerGuid, parts[0]);
+        if (!guid)
+        {
+            handler->PSendSysMessage("|cffff8000options|r: you have no companion called '{}'.", parts[0]);
+            return true;
+        }
+
+        bool stored = false;
+        if (parts[1] == "formation")
+        {
+            std::string const preset = parts[2] == "default" ? std::string()
+                                                             : FormationPreset(FormationLower(parts[2]));
+            if (parts[2] != "default" && preset.empty())
+            {
+                handler->PSendSysMessage("|cffff8000formation|r: '{}' is not one of auto, close, tight, loose, "
+                                         "spread, lead, off, default.", parts[2]);
+                return true;
+            }
+            stored = SetCompanionFormation(ownerGuid, guid, preset);
+        }
+        else
+        {
+            uint16 const place = parts[1] == "whispers" ? kWhisperPlace : parts[1] == "handin" ? kHandInPlace :
+                                 parts[1] == "produce" ? kProducePlace : parts[1] == "trade" ? kTradePlace :
+                                 parts[1] == "mail" ? kMailPlace : 0;
+            if (!place)
+            {
+                handler->PSendSysMessage("|cffff8000options|r: '{}' is not formation, whispers, handin, produce, "
+                                         "trade or mail.", parts[1]);
+                return true;
+            }
+
+            int const digit = OptionDigitFromWord(place, parts[2]);
+            if (digit < 0)
+            {
+                handler->PSendSysMessage("|cffff8000{}|r: '{}' is not {}.", parts[1], parts[2], OptionWords(place));
+                return true;
+            }
+            stored = SetCompanionOption(ownerGuid, guid, place, uint8(digit));
+        }
+
+        if (!stored)
+        {
+            handler->PSendSysMessage("|cffff8000options|r: could not store that for '{}' (is "
+                                     "sql/companion-options.sql imported?).", parts[0]);
+            return true;
+        }
+
+        // Repaint from the database, not from what was asked for: the card then shows what the
+        // next pass will actually do, including the realm value behind a Default.
+        SendRoleAndSpecLines(owner, ownerGuid);
+        handler->PSendSysMessage("|cff20ff20{}|r {}", parts[0], CompanionOptionsSummary(ownerGuid, guid));
+        return true;
+    }
+
     /// .companionsync quiet <companion> [on|off]
     ///
     /// Threat is not taunts: a companion that cannot taunt still builds threat with its damage.
@@ -11529,6 +11638,8 @@ public:
                                      name, CompanionRole(botGuid), CompanionEngage(botGuid),
                                      CompanionQuiet(botGuid) ? "|cffffffffon|r" : "off",
                                      HuntSummary(ownerGuid, botGuid));
+            // The card's own switches, with the realm value named behind every Default.
+            handler->PSendSysMessage("  {}", CompanionOptionsSummary(ownerGuid, botGuid));
 
             // Distance is the one setting with no other visible record: a bad role shows up in
             // the strategies below, a bad formation only shows up as companions standing in the
@@ -11938,6 +12049,7 @@ public:
             { "engage",    HandleEngageCommand,    SEC_PLAYER, Console::No },
             { "tactics",   HandleTacticsCommand,   SEC_PLAYER, Console::No },
             { "hunt",      HandleHuntCommand,      SEC_PLAYER, Console::No },
+            { "options",   HandleOptionsCommand,   SEC_PLAYER, Console::No },
             { "quiet",     HandleQuietCommand,     SEC_PLAYER, Console::No },
             { "inspect",   HandleInspectCommand,   SEC_PLAYER, Console::No },
             { "pins",    HandlePinsCommand,   SEC_PLAYER, Console::No },
