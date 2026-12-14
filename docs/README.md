@@ -24,6 +24,7 @@ particular realm: `mod-companion-questsync` runs on any AzerothCore 3.3.5a tree 
 | [companion-bags.md](companion-bags.md) | The companion bag policy: what is kept, sold and reserved |
 | [companion-behaviour-review.md](companion-behaviour-review.md) | Where the module relies on Playerbots rather than re-implementing it |
 | [companion-quest-hunt.md](companion-quest-hunt.md) | Quest hunt: the one fight a companion may start on its own, its gates and its reach |
+| [companion-options-review.md](companion-options-review.md) | Which realm settings belong on a companion's card, and which stay in the conf |
 
 ## Operations and history
 
