@@ -9829,10 +9829,20 @@ namespace
             }
             else
             {
-                // Offline: the name is all there is. The addon dims the row and offers
-                // Summon, which is the only action that makes sense for a body that is not
-                // in the world.
+                // Offline: the name is all there is in the world, but the character cache still
+                // knows the body. Writing class 0 here left a dismissed companion's card unable to
+                // offer a role at all - a priest's ladder came back as "auto, dps, support" because
+                // the addon could not tell what class it was looking at.
                 name = CompanionNameFor(botGuid);
+                if (CharacterCacheEntry const* cached =
+                        sCharacterCache->GetCharacterCacheByGuid(ObjectGuid(HighGuid::Player, botGuid)))
+                {
+                    if (name.empty())
+                        name = cached->Name;
+                    classId = cached->Class;
+                    raceId = cached->Race;
+                    level = cached->Level;
+                }
             }
 
             if (!line.empty())

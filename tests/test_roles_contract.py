@@ -266,7 +266,7 @@ class AddonContract(unittest.TestCase):
         self.assertIn('if advise ~= "" then parts[#parts + 1] = "Worth knowing: " .. advise .. "." end', UI)
         # `fits and nil or text` is always text in Lua - that flagged every valid role as n/a
         self.assertNotIn('and nil\n            or ("no "', UI)
-        self.assertIn('local why\n        if not tonumber(companion.classId) then', UI)
+        self.assertIn('if not tonumber(companion.classId) or tonumber(companion.classId) == 0 then', UI)
         self.assertIn('why = "class not known yet - press Refresh"', UI)
         self.assertIn('if not RoleFitsClass(companion, current) then', UI)
         # an unknown class must never be guessed as a warrior: that walked a priest into
@@ -278,6 +278,15 @@ class AddonContract(unittest.TestCase):
     def test_role_notes_do_not_replace_the_stored_answer(self):
         self.assertIn('G.RoleNotes[name] = true', CORE)
         self.assertNotIn('text = text .. " !"', UI)
+
+    def test_an_offline_companions_class_comes_from_the_character_cache(self):
+        # class 0 on the roster line left a dismissed companion's card unable to offer a role: the
+        # addon could not tell a priest from anything else, so the list fell back to the safe three
+        body = function_body("    std::string BuildCompLine(Player* owner, std::string& skillPayload)")
+        self.assertIn("sCharacterCache->GetCharacterCacheByGuid(ObjectGuid(HighGuid::Player, botGuid))", body)
+        self.assertIn("classId = cached->Class;", body)
+        self.assertIn("raceId = cached->Race;", body)
+        self.assertIn("level = cached->Level;", body)
 
     def test_the_cycle_covers_every_role(self):
         self.assertIn('local ROLE_ORDER = { "auto", "tank", "healer", "dps", "support" }', UI)

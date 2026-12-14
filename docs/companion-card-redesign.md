@@ -138,6 +138,22 @@ tabs keep their state dots; the six chips in each row fit inside the 616px padde
 | Hunt/Reach realm row and legacy fallback | `test_quest_hunt_contract.py` |
 | Exact command per click, repaint from payload, gated chips disabled with their answer still visible, the signpost sentence naming them, a valid role producing no sentence at all, a priest's Role stepping to `healer` | `lua_sandbox.py` |
 
+### A dismissed companion still knows what it is
+
+The roster line carries class, race and level only for a companion that is in the world; for one
+that is dismissed it used to write `0` for all three, because the name was assumed to be all there
+was. The card then could not tell what class it was looking at, so the Role chip fell back to the
+safe ladder every class can hold (`auto, dps, support`) and a priest's list came back with no
+healer in it at all - which reads as the option being missing rather than unknown.
+
+Two changes:
+
+- the server fills those three fields from the character cache when the body is offline
+  (`sCharacterCache->GetCharacterCacheByGuid`), so a dismissed companion's card is complete
+- the addon treats class `0` as *not known* rather than as a class: the Role chip says
+  "class not known yet - press Refresh" instead of quietly offering a shorter list
+
+
 ### The Role chip opens a list
 
 Every other chip answers on the spot, and a click that steps a value is honest: the server applies

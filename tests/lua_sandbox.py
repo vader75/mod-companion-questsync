@@ -477,6 +477,10 @@ def main() -> int:
             local unknown = G._RolesFor({ classId = nil })
             assert(unknown[1] == "auto" and unknown[2] == "dps",
                    "an unknown class picked the ladder " .. tostring(unknown[2]))
+            -- a dismissed companion used to arrive with class 0, so its card offered no healer at
+            -- all; 0 has to read as "not known", never as a class
+            local zero = G._RolesFor({ classId = 0 })
+            assert(zero[1] == "auto" and zero[2] == "dps", "class 0 picked a class ladder")
             local priest = G._RolesFor({ classId = 5 })
             assert(priest[2] == "healer", "a priest's ladder starts on " .. tostring(priest[2]))
             local warrior = G._RolesFor({ classId = 1 })

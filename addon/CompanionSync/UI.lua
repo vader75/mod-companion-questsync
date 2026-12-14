@@ -587,7 +587,7 @@ local function OrderState(card, id)
         -- NOT `fits and nil or text`: in Lua that always yields the text, because `true and nil`
         -- is nil and nil or text is text. That mistake flagged a valid role as n/a on every card.
         local why
-        if not tonumber(companion.classId) then
+        if not tonumber(companion.classId) or tonumber(companion.classId) == 0 then
             why = "class not known yet - press Refresh"
         elseif not RoleFitsClass(companion, current) then
             why = "no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class")
