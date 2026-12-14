@@ -31,34 +31,17 @@ This is the one case where a companion chooses a target you did not: it is the a
 
 ### Set one companion's own options
 
-A card's **All orders** panel holds every answer that belongs to that companion alone, so a tank
-that leads and a healer that keeps its distance can sit on the same realm. Six of the thirteen rows
-are per-companion options:
+Every per-companion setting is a chip on the card. One click advances a value and sends it immediately; the card repaints only from the server response. The role chip has a five-second per-companion click lock. The chips are Role, Hunt, Reach, Hand-in, Mail, Craft, Engage, Whispers, Formation, Tank First, Gap Closers and Guard Flanks. Inherited values display the realm's effective value with a `realm` tag. Option chips are disabled until the options protocol is available.
 
-| Row | What it changes | Values |
+| Option chip | What it changes | Cycle |
 | --- | --- | --- |
-| **Whispers** | How much it says about quests it could not take | `Default`, `Quiet`, `Class locks`, `Every refusal` |
-| **Hand-in** | Whether it rewards a finished quest at the ender itself, and whether it asks you to walk it there | `Default`, `Native`, `Reminder`, `Off` |
-| **Quiet craft** | Its own timed crafting | `Default`, `On`, `Off` |
-| **Town trades** | Opening a trade at a rested stop when it has something for you | `Default`, `On`, `Off` |
-| **Mail home** | Posting a curated parcel when it cannot hand it over | `Default`, `On`, `Off` |
-| **Formation** | Where it holds out of combat, without changing the header preset | `Default`, `Auto`, `Close`, `Tight`, `Loose`, `Spread`, `Lead`, `Off` |
+| Whispers | Quest refusal messages | Default, Quiet, Class locks, Every refusal |
+| Hand-in | Automatic turn-in and reminder | Default, Native, Reminder, Off |
+| Craft | Quiet craft | Default, On, Off |
+| Mail | Mail home | Default, On, Off |
+| Formation | Per-companion formation preset | Default, Auto, Close, Tight, Loose, Spread, Lead, Off |
 
-**Default** is the realm's own answer, and the row names it: `Whispers: Default  realm Every refusal`
-means this companion will whisper every refusal because `NotifySkippedQuests` says so. Clicking a
-row steps to the next value and sends it; the card is repainted from the server's answer, so a
-value the server refused to store shows the setting that is actually in force. The chip reads
-**All orders ·2** when two answers are this companion's own, so a card that has been customised is
-obvious. Hovering a row explains what it does, what it is now, and what a click would do.
-
-Nothing here needs a config edit or a restart: the realm keys stay the default, and a companion
-that inherits them follows later changes to the conf. These are the switches that vary between
-companions, not realm policy - requiring groups, dropping extra quests, level mode, the interval
-and everything under diagnostics stay in the conf. `.companionsync options <name> <key> <value>`
-does the same from chat (`whispers`, `handin`, `produce`, `trade`, `mail`, `formation`, with
-`default` to hand one back to the realm), and `.companionsync inspect <name>` prints the effective
-answer for each. The migration is [sql/companion-options.sql](sql/companion-options.sql): without
-it every companion follows the realm and the card offers no controls rather than dead ones.
+The shared **Town trades** option remains settable with `.companionsync options <name> trade <value>`; it has no per-companion chip. `.companionsync options` re-sends the stored option values.
 
 ### Ask for supplies
 
@@ -215,7 +198,7 @@ In `playerbots.conf`, set `AiPlayerbot.SyncQuestWithPlayer = 0` so Playerbots do
 
 - Start with the [custody migration and retirement guide](docs/companion-custody.md) and [acceptance checklist](docs/companion-audit-acceptance.md). Record your current revisions, binary, config and addon versions. Rehearse the characters restore and startup on an isolated copy before touching production.
 - Stop all world processes and confirm saves have drained before schema or custody changes. Preserve existing bindings and progress, review conflicting historical rows offline, and deploy both guarded allocators together if you use the legacy module. Never turn old release rows into free stock or rerun a destructive compatibility migration.
-- For CompanionSync 2.12.0 and later (including the 2.13.0 card), apply [`sql/companion-options.sql`](sql/companion-options.sql) once while worldserver is stopped, then install the matching server build and addon. It adds the `formation` and `options` columns behind the card's **All orders** panel; no config key is added or changed, and every companion starts on **Default** for all six rows, so the realm's existing settings keep governing. Skip the migration and those panel rows are disabled and `.companionsync options` declines: the realm default still applies everywhere, because there is nowhere to store a per-companion answer.
+- For CompanionSync 2.12.0 and later (including the 2.14.0 chip card), apply [`sql/companion-options.sql`](sql/companion-options.sql) once while worldserver is stopped, then install the matching server build and addon. It adds the `formation` and `options` columns for per-companion option chips; no config key is added or changed, and every companion starts on **Default** for all six rows, so the realm's existing settings keep governing. Skip the migration and those option chips are disabled and `.companionsync options` declines: the realm default still applies everywhere, because there is nowhere to store a per-companion answer.
 - For CompanionSync 2.11.0, apply [`sql/companion-quest-hunt.sql`](sql/companion-quest-hunt.sql) once while worldserver is stopped, merge `QuestHunt`, `QuestHuntRadius` and `ChainLookahead` into your config, and install the matching server build and addon. Existing companions start on **Hunt: Default** (off unless `QuestHunt = 1`) and the realm reach. Skip the migration and the realm default still applies: both hunt buttons show **Unavailable**, because there is nowhere to store a per-companion answer.
 - For the CompanionSync 2.9.0 combat controls, back up the characters database and apply [`sql/companion-combat-tactics.sql`](sql/companion-combat-tactics.sql) once while worldserver is stopped. Merge the new module config keys without overwriting existing values. Install the matching server build and addon, then `/reload` in WoW. Existing companions start on **Default** for all three choices.
 - Keep the previous compatible binary and a verified backup together. Do not start older, custody-unaware allocators against the migrated database. A pre-upgrade restore discards later progress; plan for that before cutover. Do not use `sql/companion-retirement-maintenance.sql` as a routine install step; it is an optional offline tool with the prerequisites in the custody guide.
@@ -233,7 +216,7 @@ In `playerbots.conf`, set `AiPlayerbot.SyncQuestWithPlayer = 0` so Playerbots do
 | Quest missing or won't turn in | Check eligibility, quest-log and bag space, and the companion's own objectives. Summon it and bring it to a live, usable ender. Mode `0` disables the module's own hand-ins. |
 | No pins | Open the matching **zone** map, check both server pin settings and the addon, then use `/cpins refresh` with the map open. Check `DataDir` if zone mapping looks wrong. |
 | Talents follow the role but the companion is still in its old tree | Check `SpecFollowRole` is `2` (not `1`, which only logs), that the companion is at or above `SpecMinLevel`, and `.companionsync inspect <name>`: it prints `spec: fury role tank wants protection`. |
-| The Apply button is greyed | It says why: `In fight` means you or the companion is in combat, a number means the server window has that many seconds left, and nothing means no role is staged yet. |
+| A role click does not change the card | The server refused to store it or has not sent its refreshed Roles line; the chip continues to show the last stored value. |
 | A warrior charges ahead of the tank | In CompanionSync, check **Tank First** and **Gap Closers** on that warrior's card. If they show **Unavailable**, verify the matching server build and `combat_tactics` migration. With **Gap Closers: Default**, `SuppressGapClosers=1` mutes Charge only for explicit roles other than `tank`; `.companionsync inspect <name>` lists a muted Charge. |
 | Companions stand too far away, or too close | `.companionsync inspect <name>` prints the formation the server believes, the leash it implies and the realm's pitch-in radius. `Formation=off` leaves distance entirely to Playerbots, and a role's `auto` shape follows the role, not the last preset. |
 | Supplies unavailable or trade cancels | Confirm server patch support, companion control, range, combat state, and free bag space. For Craft, also check materials - granted automatically in `ProfessionNoGather 2`, so the usual first suspects are the crafting station and bag room for the grant itself. Refresh the picker before retrying. |
@@ -247,10 +230,10 @@ Player commands run in game, not from the server console. Use the addon for the 
 | Task | Commands |
 | --- | --- |
 | Sync and inspect | `.companionsync`, `.companionsync status`, `.companionsync quests`, `.companionsync list`, `.companionsync inspect [name]` |
-| Direct behaviour | `.companionsync role <name> auto\|tank\|healer\|dps\|support` (the panel stages a role and an Apply button sends it; the server waits until the companion is online, neither character is in combat or trading, and `RoleChangeCooldown` has elapsed), `.companionsync engage <name> auto\|mine\|joined\|never`, `.companionsync quiet <name> on\|off`, `.companionsync formation [name] auto\|close\|tight\|loose\|spread\|lead\|off` |
+| Direct behaviour | `.companionsync role <name> auto\|tank\|healer\|dps\|support` (the card sends the next role on click; the server applies its online/combat/trade/cooldown rules), `.companionsync engage <name> auto\|mine\|joined\|never`, `.companionsync quiet <name> on\|off`, `.companionsync formation [name] auto\|close\|tight\|loose\|spread\|lead\|off` |
 | Combat tactics | `.companionsync tactics <name> tank\|flank default\|off\|on` or `.companionsync tactics <name> gap default\|off\|safe`. These are the per-companion choices shown below **Engage** in CompanionSync. |
 | Quest hunting | `.companionsync hunt <name> default\|off\|on` and `.companionsync hunt reach <name> 0\|15\|25\|30\|40\|50`: the **Hunt** and **Reach** buttons on the card. `default` inherits the realm setting, `0` inherits its reach, and bare `.companionsync hunt` re-sends the card's values. |
-| Per-companion options | `.companionsync options <name> whispers\|handin\|produce\|trade\|mail\|formation <value>`: the six per-companion rows in the card's **All orders** panel. `default` hands one answer back to the realm; bare `.companionsync options` re-sends the card's values. |
+| Per-companion options | `.companionsync options <name> whispers\|handin\|produce\|trade\|mail\|formation <value>`: per-companion option rows; Craft, Whispers, Hand-in, Mail and Formation are chips. `default` hands one answer back to the realm; bare `.companionsync options` re-sends the card's values. |
 | Manage companions | `.companionsync pool`, `.companionsync create <race> <class> <name>`, `.companionsync summon <name>`, `.companionsync dismiss <name>`, `.companionsync release <name>` |
 | Change tracking without transferring ownership | `.companionsync unbind <name>`, `.companionsync bind <bot>` |
 | Progression and recovery | `.companionsync level`, `.companionsync learn [name]`, `.companionsync professions [name]`, `.companionsync revive <name>`, `.companionsync catchup` |

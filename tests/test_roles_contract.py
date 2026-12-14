@@ -226,18 +226,18 @@ class AddonContract(unittest.TestCase):
         self.assertIn('text:match("^Roles (.*)$")', CORE)
         self.assertIn('pair:match("^(.-)=(.*)$")', CORE)
 
-    def test_each_card_stages_a_role_and_applies_it(self):
-        self.assertIn("local function StageRole(card)", UI)
-        self.assertIn("local function ApplyRole(card)", UI)
-        self.assertIn("card.rolePending = (nextRole == current) and nil or nextRole", UI)
+    def test_each_card_clicks_role_and_applies_server_lock(self):
+        self.assertIn("local function CycleRole(card)", UI)
+        self.assertIn("G.RoleLockAt[name] = GetTime() + 5", UI)
+        self.assertNotIn("rolePending", UI)
 
-    def test_the_button_shows_the_stored_role_not_the_last_click(self):
-        # the stored role drives the label; a staged one rides alongside it as "dps > tank"
-        self.assertIn('local current = (G.Roles and G.Roles[name]) or "auto"', UI)
+    def test_the_chip_shows_the_server_stored_role(self):
+        self.assertIn('local current = G.Roles and G.Roles[name]', UI)
+        self.assertIn('return current, false, nil, NextInOrder(ROLE_ORDER, current), true, current', UI)
 
-    def test_a_shortfall_is_marked_on_the_card(self):
+    def test_role_notes_do_not_replace_the_stored_answer(self):
         self.assertIn('G.RoleNotes[name] = true', CORE)
-        self.assertIn('if G.RoleNotes and G.RoleNotes[name] then text = text .. " !" end', UI)
+        self.assertNotIn('text = text .. " !"', UI)
 
     def test_the_cycle_covers_every_role(self):
         self.assertIn('local ROLE_ORDER = { "auto", "tank", "healer", "dps", "support" }', UI)
@@ -317,7 +317,7 @@ class EngagementContract(unittest.TestCase):
     def test_addon_card_offers_the_policy(self):
         self.assertIn("local function CycleEngage(card)", UI)
         self.assertIn('G.Run(".companionsync engage " .. name .. " " .. policy)', UI)
-        self.assertIn('G.Engage = G.Engage or {}', UI)
+        self.assertNotIn('G.Engage[name] = policy', UI)
 
     def test_addon_parses_role_slash_policy(self):
         self.assertIn('local role, policy, flag = rest:match("^(%a+)/?(%a*)(.*)$")', CORE)
@@ -379,19 +379,16 @@ class RoleChangeWindow(unittest.TestCase):
         self.assertIn('flags:match(":l(%d+)")', CORE)
         self.assertIn("G.RoleLockAt = {}, {}, {}, {}, {}", CORE)
 
-    def test_choosing_a_role_only_stages_it(self):
-        chooser = UI[UI.index("local function StageRole(card)"):UI.index("local function ApplyRole(card)")]
-        self.assertIn("card.rolePending =", chooser)
-        self.assertNotIn('G.Run(".companionsync role', chooser)
+    def test_choosing_a_role_sends_the_next_value_immediately(self):
+        chooser = UI[UI.index("local function CycleRole(card)"):UI.index("local function CycleEngage(card)")]
+        self.assertIn('G.Run(".companionsync role " .. name .. " " .. nextRole)', chooser)
+        self.assertIn("G.RoleLockAt[name] = GetTime() + 5", chooser)
+        self.assertIn('if (G.RoleLockAt[name] or 0) > GetTime() then return end', chooser)
+        self.assertNotIn("UnitAffectingCombat", chooser)
 
-        applier = UI[UI.index("local function ApplyRole(card)"):UI.index("local function CycleEngage(card)")]
-        self.assertIn('G.Run(".companionsync role " .. name .. " " .. card.rolePending)', applier)
-        self.assertIn('UnitAffectingCombat("player")', applier)
-
-    def test_the_apply_row_counts_the_window_down(self):
-        self.assertIn('ordersPopup.apply:SetText("Staged: " .. pending .. " - wait " .. left .. "s")', UI)
-        self.assertIn("ordersPopup.apply:Disable()", UI)
-        self.assertIn('ordersPopup:SetScript("OnUpdate"', UI)
+    def test_the_apply_row_and_order_panel_are_deleted(self):
+        for obsolete in ("ordersPopup", "CreateOrdersPopup", "UpdateOrders", "Apply role", "rolePending"):
+            self.assertNotIn(obsolete, UI)
 
 
 
@@ -486,8 +483,8 @@ class SpecLineTravelsWithRoles(unittest.TestCase):
         self.assertIn('text:match("^Specs (.*)$")', core)
         self.assertIn("G.Specs[name] = entry", core)
         ui = (ROOT / "addon" / "CompanionSync" / "UI.lua").read_text(encoding="utf-8")
-        self.assertIn("G.Specs[name]", ui)
-        self.assertIn("specHint", ui)
+        self.assertIn("local spec = G.Specs and G.Specs[name]", ui)
+        self.assertIn("local detail = ", ui)
 
     def test_inspect_reports_the_tree_and_the_want(self):
         self.assertIn('handler->PSendSysMessage("  spec: {} |cff9d9d9drole {} wants {}{}|r"', SOURCE)

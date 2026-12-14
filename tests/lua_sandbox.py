@@ -17,10 +17,20 @@ ADDON = Path(__file__).resolve().parent.parent / "addon" / "CompanionSync"
 
 STUB = r"""
 local function make_stub()
-    local stub = {}
+    local stub = { _shown = false, _scripts = {} }
     local mt = {
         __index = function(t, k)
-            if k == "IsShown" then return function() return false end end
+            if k == "IsShown" then return function(self) return self._shown end end
+            if k == "Show" then return function(self) self._shown = true end end
+            if k == "Hide" then return function(self) self._shown = false end end
+            if k == "SetText" then return function(self, value) self._text = value end end
+            if k == "GetText" then return function(self) return self._text end end
+            if k == "SetScript" then return function(self, kind, fn) self._scripts[kind] = fn; _FRAME_SCRIPTS[kind] = fn end end
+            if k == "GetScript" then return function(self, kind) return self._scripts[kind] end end
+            if k == "GetFontString" then
+                return function(self) local font = rawget(self, "_font"); if not font then font = make_stub(); rawset(self, "_font", font) end; return font end
+            end
+            if k == "SetFrameStrata" then return function(self, value) self._strata = value end end
             return function(...) return make_stub() end
         end,
         __newindex = function(t, k, v) rawset(t, k, v) end,
@@ -28,21 +38,15 @@ local function make_stub()
         __tostring = function() return "stub" end,
     }
     setmetatable(stub, mt)
-    stub.SetScript = function(self, kind, fn)
-        _FRAME_SCRIPTS[tostring(self) .. ':' .. tostring(kind)] = fn
-        return stub
-    end
-    stub.GetScript = function(self, kind)
-        return _FRAME_SCRIPTS[tostring(self) .. ':' .. tostring(kind)]
-    end
     stub.UnregisterEvent = function() end
     stub.RegisterEvent = function() end
     stub.IsEventRegistered = function() return true end
     return stub
 end
 
+_CREATED = {}
 _FRAME_SCRIPTS = {}
-
+CHAT_COMMANDS = {}
 unpack = table.unpack
 UIParent = make_stub()
 Minimap = make_stub()
@@ -62,23 +66,19 @@ UIDropDownMenu_Initialize = function() end
 UIDropDownMenu_AddButton = function() end
 UIDropDownMenu_SetText = function() end
 CreateFrame = function(kind, name, parent, template)
-    local frame = make_stub()
-    if name then _G[name] = frame end   -- the client publishes named frames as globals
-    return frame
+    local item = make_stub()
+    item._kind, item._name, item._parent = kind, name, parent
+    _CREATED[#_CREATED + 1] = item
+    if name then _G[name] = item end
+    return item
 end
-
-_FRAME_SCRIPTS = {}
-local _origMakeStub = make_stub
-make_stub = function()
-    local frame = _origMakeStub()
-    frame.SetScript = function(self, kind, fn) _FRAME_SCRIPTS[tostring(kind)] = fn; return frame end
-    return frame
-end
+SendChatMessage = function(command, channel) CHAT_COMMANDS[#CHAT_COMMANDS + 1] = command end
 GetLocale = function() return "enUS" end
 UnitName = function() return "Pilot" end
 UnitClass = function() return "Paladin", "PALADIN" end
 GetRealmName = function() return "Test Realm - Local" end
 time = function() return 100 end
+GetTime = function() return 100 end
 """
 
 CHAT_SINK = r"""
@@ -207,9 +207,7 @@ def main() -> int:
             assert(G.OptionsAvailable == false and next(G.Options) == nil)
         """)
         print("PASS  options payload applied, every Default names the realm value")
-        # A card paints itself from the payloads alone: the chips, the "All orders" badge, the tab
-        # dots and the flyout rows all read the same table, so a live roster with every line applied
-        # must refresh without touching a nil - and a second pass must not compound anything.
+        # Build real card controls and exercise each chip through its registered OnClick handler.
         lua.execute("""
             local event = CORE_SYSTEM_EVENT
             local G = G_SHARED
@@ -224,9 +222,61 @@ def main() -> int:
             assert(G.Roles.Angren == "tank" and G.Roles.Bryn == "healer")
             assert(G.QuestHunt.Angren.mode == 2)
             assert(G.Options.Angren.produce == 2)
-            G.Toggle()          -- closing the window takes the orders panel and the card menus too
+            G.lastServerLineAt = time()
+            local card = nil
+            for _, f in ipairs(_CREATED) do
+                if rawget(f, "chips") then card = f break end
+            end
+            assert(card and #card.chips == 12)
+            local expected = {
+                role = ".companionsync role Angren healer",
+                hunt = ".companionsync hunt Angren default",
+                reach = ".companionsync hunt reach Angren 30",
+                handin = ".companionsync options Angren handin native",
+                mail = ".companionsync options Angren mail default",
+                produce = ".companionsync options Angren produce off",
+                engage = ".companionsync engage Angren never",
+                whispers = ".companionsync options Angren whispers quiet",
+                formation = ".companionsync options Angren formation spread",
+                tank = ".companionsync tactics Angren tank default",
+                gap = ".companionsync tactics Angren gap off",
+                flank = ".companionsync tactics Angren flank on",
+            }
+            for _, chip in ipairs(card.chips) do
+                local click = chip:GetScript("OnClick")
+                assert(click, "chip has no click handler: " .. chip.rowId)
+                click(chip, "LeftButton")
+                assert(CHAT_COMMANDS[#CHAT_COMMANDS] == expected[chip.rowId],
+                       chip.rowId .. " emitted " .. tostring(CHAT_COMMANDS[#CHAT_COMMANDS]))
+                for _, f in ipairs(_CREATED) do
+                    assert(not (f._strata == "FULLSCREEN_DIALOG" and f:IsShown()),
+                           "chip opened a popup: " .. tostring(chip.rowId))
+                end
+            end
+            assert(#CHAT_COMMANDS == 12)
+            -- Replacing protocol lines repaints stored values; clicks above did not mutate the displayed state.
+            local huntChip, reachChip, gapChip
+            for _, chip in ipairs(card.chips) do
+                if chip.rowId == "hunt" then huntChip = chip end
+                if chip.rowId == "reach" then reachChip = chip end
+                if chip.rowId == "gap" then gapChip = chip end
+            end
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt realm=On,40|Angren=1,40,40")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics realm=On,Off,Free|Angren=020")
+            G.Refresh()
+            assert(huntChip:GetText():find("Hunt  Off", 1, true), huntChip:GetText())
+            assert(reachChip:GetText():find("Reach  40y", 1, true), reachChip:GetText())
+            assert(gapChip:GetText():find("Gap Closers  When safe", 1, true), gapChip:GetText())
+            -- An older server may omit realm rows; stored values still paint.
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt Angren=2,40,40")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics Angren=020")
+            G.Refresh()
+            assert(huntChip:GetText():find("Hunt  On", 1, true), huntChip:GetText())
+            assert(gapChip:GetText():find("Gap Closers  When safe", 1, true), gapChip:GetText())
+            G.Toggle()
         """)
-        print("PASS  two cards paint from the payloads alone, twice over")
+        print("PASS  two cards paint from payloads; all 12 chip commands exact; no popup opened")
+        print("PASS  protocol refresh repaints Hunt, Reach and Gap; legacy no-realm payload paints")
         return 0
     print("FAIL  the addon loads but does not finish registering")
     return 1

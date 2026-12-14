@@ -34,7 +34,7 @@ local raceDropdown, classDropdown, nameBox, stockLabel, serverLine, createButton
 local pick = { race = 1, class = 5 }
 local supplyPopup, supplyScope, supplyChoice, supplyOpen, supplyOffset
 local SUPPLY_VISIBLE = 8
-local ordersPopup, ordersScope, ordersFocus, UpdateOrders, UpdateChips, UpdateMore
+local ClickOrder, UpdateChips, UpdateMore
 
 local function InitDB()
     -- an install from before the rename keeps its window position
@@ -352,12 +352,8 @@ local function UpdateSkill(track, skill, fallback, r, g, b)
 end
 
 -- ---------------------------------------------------------------------------
--- orders: one definition, two surfaces
+-- per-companion answers: one table, one chip per setting
 -- ---------------------------------------------------------------------------
--- Every setting on this card is read and written through this table. The card shows a handful as
--- chips and the flyout shows all thirteen, and both ask the same questions of the same row - so a
--- value cannot mean one thing in the strip and another in the panel, and a new setting costs a
--- row instead of a button and 22px of card.
 
 local ROLE_ORDER = { "auto", "tank", "healer", "dps", "support" }
 local ENGAGE_ORDER = { "auto", "mine", "joined", "never" }
@@ -370,53 +366,36 @@ local function NextInOrder(order, current)
     return order[(at % #order) + 1]
 end
 
---- Stage a role, never send it: a role drives strategies, a respec and a gear swap, so it is one
---- deliberate change out of combat per server window. Choosing is never blocked; applying is.
-local function StageRole(card)
+local function CycleRole(card)
     local name = card.companion and card.companion.name
-    if not name then return end
-    local current = (G.Roles and G.Roles[name]) or "auto"
-    local nextRole = NextInOrder(ROLE_ORDER, card.rolePending or current)
-    card.rolePending = (nextRole == current) and nil or nextRole
-end
-
-local function ApplyRole(card)
-    local name = card.companion and card.companion.name
-    if not (name and card.rolePending) then return end
-    if UnitAffectingCombat("player") then
-        G.Warn("A role settles out of combat.")
-        return
-    end
-    G.Run(".companionsync role " .. name .. " " .. card.rolePending)
-    -- hold the control until the server answers, so a double click cannot queue two changes
+    if not name or G.Roles == nil then return end
     G.RoleLockAt = G.RoleLockAt or {}
-    G.RoleLockAt[name] = GetTime() + 5
-    card.rolePending = nil
+    if (G.RoleLockAt[name] or 0) > GetTime() then return end
+    local nextRole = NextInOrder(ROLE_ORDER, G.Roles[name] or "auto")
+    if G.Run(".companionsync role " .. name .. " " .. nextRole) then
+        G.RoleLockAt[name] = GetTime() + 5
+    end
 end
 
 local function CycleEngage(card)
     local name = card.companion and card.companion.name
-    if not name then return end
-    local policy = NextInOrder(ENGAGE_ORDER, (G.Engage and G.Engage[name]) or "auto")
-    G.Engage = G.Engage or {}
-    G.Engage[name] = policy
+    if not name or G.Engage == nil then return end
+    local policy = NextInOrder(ENGAGE_ORDER, G.Engage[name] or "auto")
     G.Run(".companionsync engage " .. name .. " " .. policy)
 end
 
 -- Quiet is the threat lever: "it will not taunt" is not "it will not pull aggro".
-local function CycleQuiet(card)
-    local name = card.companion and card.companion.name
-    if not name then return end
-    local on = not (G.Quiet and G.Quiet[name])
-    G.Quiet = G.Quiet or {}
-    G.Quiet[name] = on or nil
-    G.Run(".companionsync quiet " .. name .. (on and " on" or " off"))
-end
-
 local function OptionRowFor(key)
     for _, row in ipairs(G.OptionRows or {}) do
         if row.key == key then return row end
     end
+end
+
+local function CycleQuiet(card)
+    local name = card.companion and card.companion.name
+    if not name or G.Quiet == nil then return end
+    local on = not G.Quiet[name]
+    G.Run(".companionsync quiet " .. name .. (on and " on" or " off"))
 end
 
 local function TacticLabel(tactics, key)
@@ -427,40 +406,28 @@ local function TacticLabel(tactics, key)
     if setting == 2 then return key == "gap" and "When safe" or "On" end
 end
 
---- The thirteen answers, in the order a player asks them. `id` doubles as the chip's door into the
---- flyout, so the two surfaces cannot drift apart.
+--- Every answer has one chip; options share the server's option table.
 local ORDER_ROWS = {
-    { section = "What it should do", id = "role",      label = "Role" },
-    { section = "What it should do", id = "hunt",      label = "Hunt" },
-    { section = "What it should do", id = "reach",     label = "Hunt reach" },
-    { section = "What it should do", id = "handin",    label = "Hand-in" },
-    { section = "What it should do", id = "mail",      label = "Mail home" },
-
-    { section = "How it behaves",    id = "engage",    label = "Engage" },
-    { section = "How it behaves",    id = "whispers",  label = "Whispers" },
-    { section = "How it behaves",    id = "formation", label = "Formation" },
-    { section = "How it behaves",    id = "produce",   label = "Quiet craft" },
-    { section = "How it behaves",    id = "trade",     label = "Town trades" },
-
-    { section = "In a fight",        id = "tank",      label = "Tank First" },
-    { section = "In a fight",        id = "gap",       label = "Gap Closers" },
-    { section = "In a fight",        id = "flank",     label = "Guard Flanks" },
+    { section = "What it should do", id = "role", label = "Role" },
+    { section = "What it should do", id = "hunt", label = "Hunt" },
+    { section = "What it should do", id = "reach", label = "Reach" },
+    { section = "What it should do", id = "handin", label = "Hand-in" },
+    { section = "What it should do", id = "mail", label = "Mail" },
+    { section = "What it should do", id = "produce", label = "Craft" },
+    { section = "How it behaves", id = "engage", label = "Engage" },
+    { section = "How it behaves", id = "whispers", label = "Whispers" },
+    { section = "How it behaves", id = "formation", label = "Formation" },
+    { section = "How it behaves", id = "tank", label = "Tank First" },
+    { section = "How it behaves", id = "gap", label = "Gap Closers" },
+    { section = "How it behaves", id = "flank", label = "Guard Flanks" },
 }
 
 local ORDER_ABOUT = {
-    role = "What this companion is for. Auto leaves it to its own AI; the choice is staged here and sent by Apply, because a role drives strategies, a respec and a gear swap.",
-    hunt = "Let it start a fight its quest log needs - a required kill, or a creature carrying a quest item it still lacks. Only with the group, outdoors, out of combat.",
-    reach = "How far a hunt may reach, in yards. Realm uses the server's own number; either way the companion stays near you.",
-    handin = "Whether quests are handed in at the ender when it is close, or you are asked to come to the hand-in.",
-    mail = "Post what the bags cannot carry home to you when the run ends.",
-    engage = "Whether it gets into fights at all. Mine means only what you are fighting.",
-    whispers = "How much it says about the kills and quests it cannot use. Class locks mention only what this class could never take.",
-    formation = "Where it stands out of combat. Default follows the party preset the header sets.",
-    produce = "Keep crafting quietly from its own materials instead of reporting every surplus.",
-    trade = "Offer surplus and accept trade in town, or wait to be asked.",
-    tank = "Melee companions wait for the tank to bring enemies close before joining.",
-    gap = "Warrior Charge and Intercept. When safe requires a nearby tank who has engaged the enemy.",
-    flank = "Skip circling behind a target outdoors if a nearby idle enemy might join the fight.",
+    role = "Companion role.", hunt = "Quest-related hunting.", reach = "Hunt radius in yards.",
+    handin = "Quest hand-in behaviour.", mail = "Mail surplus items home.", produce = "Craft quietly.",
+    engage = "When the companion joins fights.", whispers = "Quest and kill messages.",
+    formation = "Formation preset.", tank = "Wait for the tank to engage.",
+    gap = "Warrior gap closers.", flank = "Guard flanks in combat.",
 }
 
 --- What a row is doing right now: the answer, whether it inherits, the realm's own value when it
@@ -474,7 +441,7 @@ local function OrderState(card, id)
 
     local option = OptionRowFor(id)
     if option then
-        if G.OptionsAvailable == false then return "Unavailable", false, nil, nil, false, nil end
+        if G.OptionsAvailable ~= true then return "Unavailable", false, nil, nil, false, nil end
         local value, inherited = G.OptionState(name, option)
         local label = G.OptionLabel(option, value)
         local realm = inherited and G.OptionRealmLabel(option) or nil
@@ -482,14 +449,13 @@ local function OrderState(card, id)
     end
 
     if id == "role" then
-        local current = (G.Roles and G.Roles[name]) or "auto"
-        local pending = type(card.rolePending) == "string" and card.rolePending or nil
-        local text = pending and (current .. " > " .. pending) or current
-        if G.RoleNotes and G.RoleNotes[name] then text = text .. " !" end
-        return text, false, nil, "Pick " .. NextInOrder(ROLE_ORDER, pending or current), G.Roles ~= nil, text
+        local current = G.Roles and G.Roles[name]
+        if not current then return "Unavailable", false, nil, nil, false, nil end
+        return current, false, nil, NextInOrder(ROLE_ORDER, current), true, current
     elseif id == "engage" then
-        local policy = (G.Engage and G.Engage[name]) or "auto"
-        return policy, false, nil, NextInOrder(ENGAGE_ORDER, policy), G.Roles ~= nil, policy
+        local policy = G.Engage and G.Engage[name]
+        if not policy then return "Unavailable", false, nil, nil, false, nil end
+        return policy, false, nil, NextInOrder(ENGAGE_ORDER, policy), true, policy
     elseif id == "hunt" then
         local hunt = G.QuestHunt and G.QuestHunt[name]
         if not hunt then return "Unavailable", false, nil, nil, false, nil end
@@ -522,14 +488,13 @@ local function OrderState(card, id)
     return label, inherited, realm, nextLabel, true, (inherited and realm) or label
 end
 
---- One click, one row. Anything that needs two steps (the role) stages here and is applied by the
---- flyout's footer, which is the only place that sends it.
-local function ClickOrder(card, id)
+--- One chip click advances and sends one setting immediately.
+ClickOrder = function(card, id)
     if not (card and card.companion) then return end
     local name = card.companion.name
 
     if id == "role" then
-        StageRole(card)
+        CycleRole(card)
     elseif id == "engage" then
         CycleEngage(card)
     elseif id == "hunt" then
@@ -546,11 +511,11 @@ local function ClickOrder(card, id)
     end
 end
 
---- Hover text for a row, shared by the chip and the flyout row so the explanation cannot differ
---- from the control that acts on it.
+--- Hover text for a row, shared by the chip control.
 local function OrderTooltip(card, id)
     local companion = card and card.companion
     if not companion then return end
+    local name = companion.name
     local row
     for _, candidate in ipairs(ORDER_ROWS) do
         if candidate.id == id then row = candidate end
@@ -575,35 +540,16 @@ local function OrderTooltip(card, id)
     end
 
     if id == "role" then
-        -- what the role does to its talents, carried on the role row: a role that asks for a spec
-        -- the companion is not in is the one thing about a role change worth knowing in advance
         local spec = G.Specs and G.Specs[name]
-        local specHint, specWaiting
         if spec and spec.want then
-            if spec.want ~= spec.have then
-                local why = spec.low and (" - needs level " .. (spec.min or 0))
-                    or spec.off and " - the server is only logging it"
-                    or " - next out of combat pass"
-                specHint, specWaiting = "Talents " .. spec.have .. " > " .. spec.want .. why, true
-            else
-                specHint = "Talents " .. spec.have .. " for the " .. label .. " role"
-            end
+            local detail = "Talents " .. spec.have .. " > " .. spec.want
+            if spec.low then detail = detail .. " - needs level " .. (spec.min or 0)
+            elseif spec.off then detail = detail .. " - server is logging only"
+            elseif spec.want ~= spec.have then detail = detail .. " - next out of combat pass" end
+            GameTooltip:AddLine(detail, 0.85, 0.85, 0.85, true)
         end
-        if specHint then
-            if specWaiting then
-                GameTooltip:AddLine(specHint, 1, 0.82, 0.3, true)
-            else
-                GameTooltip:AddLine(specHint, 0.75, 0.95, 0.75, true)
-            end
-        end
-
-        local staged = type(card.rolePending) == "string" and card.rolePending or nil
-        if staged then
-            GameTooltip:AddLine("Staged: " .. staged .. ". Apply in the flyout, out of combat.", 1, 0.82, 0.3)
-        else
-            GameTooltip:AddLine("Click: pick the next role, then Apply.", 0.85, 0.82, 0.6)
-        end
-    elseif nextLabel then
+    end
+    if nextLabel then
         GameTooltip:AddLine("Click: " .. nextLabel .. ".", 0.85, 0.82, 0.6)
     end
     GameTooltip:AddLine("This changes " .. companion.name .. " alone; the realm default is untouched.", 0.55, 0.55, 0.58, true)
@@ -698,16 +644,12 @@ local function CreateCard()
     end, "Call this companion out, or send it away. It stays bound either way.")
     card.primary:SetPoint("TOPLEFT", 548, -268)
 
-    -- Chips report; the flyout edits. Each chip says what this companion will do right now and opens
-    -- the orders flyout on its own row, so no setting is a switch you cannot also read. The five here
-    -- are the ones turned while playing; the other eight are one click away, and "All orders" counts
-    -- the answers this companion owns.
+    -- Each chip displays the server-confirmed value and sends its next value on click.
     card.chips = {}
     local function AddChip(id, label, width, x, y)
         local chip = Button(card, "", width, function(self)
             if not self.companion then return end
-            ordersScope, ordersFocus = self.companion.name, id
-            UpdateOrders(card)
+            ClickOrder(card, id)
         end, function(self)
             if not self.companion then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -722,6 +664,7 @@ local function CreateCard()
         text:SetHeight(12)
         chip.rowId = id
         chip.rowLabel = label
+        chip.rowWidth = width
         card.chips[#card.chips + 1] = chip
     end
 
@@ -729,10 +672,12 @@ local function CreateCard()
     -- captions are the whole reason the rows read as two answers rather than one long list.
     card.chipTitleOne = Label(card, "WHAT IT SHOULD DO", 16, -124)
     card.chipTitleTwo = Label(card, "HOW IT BEHAVES", 16, -164)
-    local CHIP_ONE = { { "role", "Role", 100 }, { "hunt", "Hunt", 116 },
-                       { "handin", "Hand-in", 118 }, { "mail", "Mail", 108 } }
-    local CHIP_TWO = { { "engage", "Engage", 136 }, { "whispers", "Whispers", 168 },
-                       { "formation", "Formation", 144 }, { "produce", "Craft", 132 } }
+    -- widths spend the row: 586 = 616 usable minus five 6px gaps, in both rows
+    local CHIP_ONE = { { "role", "Role", 96 }, { "hunt", "Hunt", 96 }, { "reach", "Reach", 96 },
+                       { "handin", "Hand-in", 108 }, { "mail", "Mail", 96 }, { "produce", "Craft", 94 } }
+    local CHIP_TWO = { { "engage", "Engage", 88 }, { "whispers", "Whispers", 116 },
+                       { "formation", "Formation", 100 }, { "tank", "Tank First", 94 },
+                       { "gap", "Gap Closers", 94 }, { "flank", "Guard Flanks", 94 } }
 
     local x = 16
     for _, spec in ipairs(CHIP_ONE) do
@@ -744,21 +689,6 @@ local function CreateCard()
         AddChip(spec[1], spec[2], spec[3], x, -180)
         x = x + spec[3] + 6
     end
-
-    -- the door to the eight answers that are not worth a chip of their own
-    card.ordersButton = Button(card, "All orders", 150, function(self)
-        if not self.companion then return end
-        ordersScope = (ordersScope == self.companion.name) and nil or self.companion.name
-        ordersFocus = nil
-        UpdateOrders(card)
-    end, function(self)
-        if not self.companion then return end
-        GameTooltip:AddLine("All orders - " .. self.companion.name, 1, 0.85, 0.4)
-        GameTooltip:AddLine("Every answer this companion can give: what it should do, how it behaves, " ..
-            "and how it fights. The rows open here at whatever is in force right now.", 0.85, 0.85, 0.85, true)
-    end, false)
-    card.ordersButton:SetPoint("TOPLEFT", 482, -140)
-    card.ordersButton:SetHeight(20)
 
     card.collectButton = Button(card, "Collect delivery", 112, function()
         local companion = card.companion
@@ -859,204 +789,26 @@ local function CreateCard()
     return card
 end
 
--- ---------------------------------------------------------------------------
--- orders flyout
--- ---------------------------------------------------------------------------
-
---- Everything the card can change, in three groups, painted from the last protocol lines. The rows
---- come from the same ORDER_ROWS the chips use, so a row cannot say one thing and its chip another.
-local function CreateOrdersPopup()
-    ordersPopup = CreateFrame("Frame", nil, frame)
-    ordersPopup:SetFrameStrata("FULLSCREEN_DIALOG")
-    ordersPopup:SetClampedToScreen(true)
-    ordersPopup:SetWidth(430)
-    ordersPopup:EnableMouse(true)
-    local menuSkin = Chrome("SkinMenuBackground")
-    if menuSkin then
-        menuSkin(ordersPopup, "bg")
-    else
-        ordersPopup:SetBackdrop({
-            bgFile = "Interface\\Buttons\\WHITE8X8",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
-        })
-        ordersPopup:SetBackdropColor(0.07, 0.07, 0.08, 1)
-    end
-
-    ordersPopup.rows = {}
-    local y, section = -8, nil
-    for _, row in ipairs(ORDER_ROWS) do
-        if row.section ~= section then
-            section = row.section
-            local header = ordersPopup:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-            header:SetPoint("TOPLEFT", 10, y - 2)
-            header:SetText(COL_MUTED .. string.upper(section) .. COL_RESET)
-            y = y - 18
-        end
-
-        local button = Button(ordersPopup, "", 410, function(self)
-            if not self.companion then return end
-            ClickOrder(self.card, self.rowId)
-            UpdateOrders(self.card)
-        end, function(self)
-            if not self.companion then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            OrderTooltip(self.card, self.rowId)
-            GameTooltip:Show()
-        end, false)
-        button.rowId = row.id
-        button:SetHeight(20)
-        local text = button:GetFontString()
-        text:SetJustifyH("LEFT")
-        text:SetWidth(394)
-        text:SetHeight(13)
-        button:SetPoint("TOPLEFT", 6, y)
-        ordersPopup.rows[#ordersPopup.rows + 1] = button
-        y = y - 22
-    end
-
-    -- The role is the one answer with two steps, so the second step lives here rather than on the
-    -- card: staged by the row, sent by this button, out of combat, once per server window.
-    ordersPopup.apply = Button(ordersPopup, "Apply role", 410, function()
-        local card = ordersPopup.card
-        if not (card and card.rolePending) then return end
-        ApplyRole(card)
-        UpdateOrders(card)
-    end, "Send the staged role. Out of combat only, once per server window.", true)
-    ordersPopup.apply:SetPoint("TOPLEFT", 6, y - 2)
-    ordersPopup.apply:Hide()
-
-    ordersPopup.foot = ordersPopup:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    ordersPopup.foot:SetJustifyH("LEFT")
-    Wrap(ordersPopup.foot, 404)
-    ordersPopup.foot:SetPoint("TOPLEFT", 10, y - 26)
-    ordersPopup.foot:SetText(COL_MUTED ..
-        "Grey rows inherit - the text after them is what the realm would use. A row in white is this companion's own answer." .. COL_RESET)
-
-    ordersPopup:SetHeight(-y + 52)
-    ordersPopup:Hide()
-
-    -- the role lock counts down in seconds, so the footer has to tick by itself
-    ordersPopup:SetScript("OnUpdate", function(self, elapsed)
-        self.tick = (self.tick or 0) + elapsed
-        if self.tick < 0.5 then return end
-        self.tick = 0
-        if self.card and self.card.rolePending then UpdateOrders(self.card) end
-    end)
-end
-
---- How many answers this companion owns instead of inheriting. The chip badge, so a customised
---- companion is visible without opening anything.
-local function OwnAnswers(card)
-    local name = card.companion and card.companion.name
-    if not name then return 0 end
-
-    local count = G.OptionOverrides(name) or 0
-    if (G.Roles and G.Roles[name] or "auto") ~= "auto" then count = count + 1 end
-    if (G.Engage and G.Engage[name] or "auto") ~= "auto" then count = count + 1 end
-    if G.Quiet and G.Quiet[name] then count = count + 1 end
-
-    local hunt = G.QuestHunt and G.QuestHunt[name]
-    if hunt and hunt.mode ~= 0 then count = count + 1 end
-    if hunt and (hunt.stored or 0) ~= 0 then count = count + 1 end
-
-    local tactics = G.CombatTactics and G.CombatTactics[name]
-    if tactics then
-        for _, key in ipairs({ "tank", "gap", "flank" }) do
-            if tactics[key] ~= 0 then count = count + 1 end
-        end
-    end
-    return count
-end
-
---- Paint the chip strip. A chip is a read-out first - the value is the one in force, never the one
---- that was clicked - and its colour says whether the realm or the companion answers.
+--- Paint chips only from protocol-backed state; clicks never repaint optimistically.
 UpdateChips = function(card)
     local companion = card.companion
     if not (companion and card.chips) then return end
-
     for _, chip in ipairs(card.chips) do
         chip.companion = companion
         local value, inherited, _, _, available, effective = OrderState(card, chip.rowId)
-        local text = chip.rowLabel .. "  " .. (effective or value)
-        if inherited then text = text .. " " .. COL_TAG .. "realm" .. COL_RESET end
-        chip:SetText(text)
-
-        local text = chip:GetFontString()
-        if not available or card.ordersFrozen then
-            text:SetTextColor(0.45, 0.45, 0.47)
-        elseif inherited then
-            text:SetTextColor(0.62, 0.62, 0.66)
-        else
-            text:SetTextColor(1.0, 0.82, 0.30)
-        end
-        EnableButton(chip, available and not card.ordersFrozen)
+        local text = available and (effective or value) or "Unavailable"
+        local line = chip.rowLabel .. "  " .. text
+        -- the tag names the inheritance, but a clipped tag is worse than no tag: ~5.2px a character
+        -- at this font, so it only goes on when the whole line fits inside the chip
+        local fits = math.floor(((chip.rowWidth or 96) - 14) / 5.2)
+        if available and inherited and #line + 6 <= fits then line = line .. " " .. COL_TAG .. "realm" .. COL_RESET end
+        chip:SetText(line)
+        local font = chip:GetFontString()
+        if not available or card.rowsFrozen then font:SetTextColor(0.45, 0.45, 0.47)
+        elseif inherited then font:SetTextColor(0.62, 0.62, 0.66)
+        else font:SetTextColor(1.0, 0.82, 0.30) end
+        EnableButton(chip, available and not card.rowsFrozen)
     end
-
-    local own = OwnAnswers(card)
-    card.ordersButton:SetText("All orders" .. (own > 0 and (" \194\183" .. own) or "") .. "  \226\128\186")
-    local tint = card.ordersButton:GetFontString()
-    if own > 0 then tint:SetTextColor(1.0, 0.82, 0.30) else tint:SetTextColor(0.62, 0.62, 0.66) end
-    EnableButton(card.ordersButton, true)
-end
-
---- Paint the flyout, and show it only for the companion it was opened on.
-UpdateOrders = function(card)
-    if not (card and card.ordersButton) then return end
-    if not ordersPopup then CreateOrdersPopup() end
-
-    local companion = card.companion
-    local name = companion and companion.name
-    if not name or ordersScope ~= name or not card:IsShown() then
-        ordersPopup:Hide()
-        return
-    end
-
-    ordersPopup.card = card
-    for _, button in ipairs(ordersPopup.rows) do
-        button.companion = companion
-        local label, inherited, realm, _, available = OrderState(card, button.rowId)
-        local rowLabel
-        for _, row in ipairs(ORDER_ROWS) do
-            if row.id == button.rowId then rowLabel = row.label end
-        end
-
-        button:SetText((inherited and COL_MUTED or "|cffffffff") .. rowLabel .. ": " .. label .. COL_RESET ..
-            (realm and ("  " .. COL_MUTED .. "realm " .. realm .. COL_RESET) or ""))
-        EnableButton(button, available and not card.ordersFrozen)
-        button:GetFontString():SetTextColor(available and not card.ordersFrozen and 1 or 0.45,
-            available and not card.ordersFrozen and 1 or 0.45,
-            available and not card.ordersFrozen and 1 or 0.47)
-
-        if ordersFocus == button.rowId then button:LockHighlight() else button:UnlockHighlight() end
-    end
-
-    local pending = type(card.rolePending) == "string" and card.rolePending or nil
-    if pending then
-        local lockAt = G.RoleLockAt and G.RoleLockAt[name]
-        local left = lockAt and math.ceil(lockAt - GetTime()) or 0
-        if left < 0 then left = 0 end
-
-        ordersPopup.apply:Show()
-        if UnitAffectingCombat("player") then
-            ordersPopup.apply:SetText("Staged: " .. pending .. " - a role settles out of combat")
-            ordersPopup.apply:Disable()
-            ordersPopup.apply:SetAlpha(0.45)
-        elseif left > 0 then
-            ordersPopup.apply:SetText("Staged: " .. pending .. " - wait " .. left .. "s")
-            ordersPopup.apply:Disable()
-            ordersPopup.apply:SetAlpha(0.45)
-        else
-            ordersPopup.apply:SetText("Apply role: " .. pending)
-            ordersPopup.apply:Enable()
-            ordersPopup.apply:SetAlpha(1)
-        end
-    else
-        ordersPopup.apply:Hide()
-    end
-
-    ordersPopup:ClearAllPoints()
-    ordersPopup:SetPoint("TOPLEFT", card.ordersButton, "BOTTOMLEFT", 0, -2)
-    ordersPopup:Show()
 end
 
 --- The "more" menu: laid out by the refresh loop (rows appear and disappear with the companion's
@@ -1497,15 +1249,8 @@ function G.Refresh()
             else
                 card.collectButton:GetFontString():SetTextColor(0.53, 0.53, 0.55)
             end
-            -- The card reports, the flyout edits, and both are painted from the last protocol lines
-            -- the server sent - so a click that failed to store shows what is actually in force.
-            card.ordersFrozen = stale or state.releasing
-            -- a pending choice the server has already stored is no longer pending
-            if card.rolePending and card.rolePending == ((G.Roles and G.Roles[companion.name]) or "auto") then
-                card.rolePending = nil
-            end
+            card.rowsFrozen = stale or state.releasing
             UpdateChips(card)
-            if ordersPopup and ordersPopup:IsShown() then UpdateOrders(card) end
 
             if online and not state.dead and not state.releasing then
                 card.trainButton:Show()
@@ -1581,10 +1326,6 @@ local function CreateWindow()
     frame:SetScript("OnHide", function()
         G.SetSupplyCompanion(nil)
         RefreshSupply()
-        -- the orders panel and the card menus are siblings, not children: hiding the window has to
-        -- take them too, or they outlive it on screen with nothing to anchor them
-        ordersScope, ordersFocus = nil, nil
-        if ordersPopup then ordersPopup:Hide() end
         for _, card in ipairs(cards) do
             if card.moreMenu then card.moreMenu:Hide() end
         end

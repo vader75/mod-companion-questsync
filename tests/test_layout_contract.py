@@ -27,8 +27,8 @@ WIDTH, PAD = constant("WIDTH"), constant("PAD")
 CARD_W, CARD_H = WIDTH - 2 * PAD, constant("CARD_HEIGHT")
 
 # the cards' two chip rows, in order: what it should do, then how it behaves
-CHIPS = {"CHIP_ONE": ["role", "hunt", "handin", "mail"],
-         "CHIP_TWO": ["engage", "whispers", "formation", "produce"]}
+CHIPS = {"CHIP_ONE": ["role", "hunt", "reach", "handin", "mail", "produce"],
+         "CHIP_TWO": ["engage", "whispers", "formation", "tank", "gap", "flank"]}
 HEADER_H, ROSTER_H = constant("HEADER_HEIGHT"), constant("ROSTER_HEIGHT")
 
 
@@ -107,22 +107,16 @@ class CardLayout(unittest.TestCase):
         self.assertFalse(outside, "controls outside the card: " + "; ".join(outside))
 
     def test_the_chip_rows_fit_the_card(self):
-        """The card reports through two rows of chips; the fifth chip closes the first row."""
+        """All twelve chips fit two rows inside the card's padding."""
         usable = CARD_W - 2 * 16
-        spans = {}
         for name in ("CHIP_ONE", "CHIP_TWO"):
             body = UI.split("local %s = {" % name, 1)[1].split("local CHIP_TWO", 1)[0]
             found = re.findall(r'\{ "(\w+)", "[^"]*", (\d+) \}', body)
             self.assertEqual([chip for chip, _ in found], CHIPS[name], name)
-            widths = [int(w) for _, w in found]
-            spans[name] = sum(widths) + 6 * (len(widths) - 1)
-        spans["CHIP_ONE"] += 6 + 150                     # ... then "All orders"
-        for name, span in spans.items():
+            span = sum(int(w) for _, w in found) + 6 * (len(found) - 1)
             self.assertLessEqual(span, usable, "%s runs off the card" % name)
-
-        # the literal anchor has to agree with the arithmetic above, or the row overlaps itself
-        first_row = spans["CHIP_ONE"] - 6 - 150
-        self.assertIn('card.ordersButton:SetPoint("TOPLEFT", %d, -140)' % (16 + first_row + 6), UI)
+        self.assertNotIn("ordersButton", UI)
+        self.assertNotIn("All orders", UI)
 
 
 class HeaderLayout(unittest.TestCase):

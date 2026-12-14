@@ -26,29 +26,9 @@ same name when the roster refreshes. The window stays compact even with four com
   scoped to the selected companion. A small **auto** chip beside the gathering track
   marks a companion that produces on its own (`ProfessionNoGather 2`): gathering is
   retired, materials arrive at craft time, and hovering the card explains the mode.
-- **Two rows of chips** are the card's settings. Each chip names the setting and what this
-  companion will do right now, and clicking it opens the orders panel at that row - so no setting
-  is a switch you cannot also read. The first row is what it should do (**Role**, **Hunt**,
-  **Hand-in**, **Mail**); the second is how it behaves (**Engage**, **Whispers**, **Formation**,
-  **Craft**). A chip always prints what the companion will actually do - the realm's own value when
-  it inherits, in grey - and gold means the answer is this companion's own.
-- **All orders** opens the full panel: thirteen answers in three groups - what it should do, how
-  it behaves and how it fights. Each row shows the answer in force, and an inheriting row names
-  the realm's value beside it (`Whispers: Default  realm Every refusal`). Every one of the
-  thirteen rows does this - the six options, hunt and its reach, and the three combat tactics - so
-  **Default** is never a word with nothing behind it. A click steps to the next value, and the row is repainted from
-  the server's own reply rather than from the click, so a value that failed to store shows what is
-  really in force. Hovering explains what a row changes, what it is now and what a click will do.
-  The chip counts the companion's own answers (**All orders ·2**). Without the server's options
-  migration those rows are disabled instead of offering controls that do nothing.
-- **Role** is the one two-step answer: clicking stages it (`tank > dps`) and **Apply role** in the
-  panel sends it - out of combat, once per server window, with the window counted down in the
-  footer. Talents the role will want are named in the row's tooltip.
-- **Combat:** **Tank First** waits for the tank to bring an enemy within reach;
-  **Gap Closers** controls warrior Charge and Intercept (`Off` or `When safe`);
-  **Guard Flanks** skips an optional rear flank near an idle hostile outdoors.
-  **Default** inherits the realm policy. Settings update after the server confirms
-  them; **Unavailable** means the server build or preference migration is missing.
+- **Two rows of chips** are the card's settings. One click advances a value and sends its command immediately; the displayed value changes only after the server reports it. The first row is **Role**, **Hunt**, **Reach**, **Hand-in**, **Mail**, **Craft**; the second is **Engage**, **Whispers**, **Formation**, **Tank First**, **Gap Closers**, **Guard Flanks**. Realm-inherited values display the resolved realm value and a `realm` tag. Unavailable answers are disabled.
+- **Role** cycles `auto`, `tank`, `healer`, `dps`, `support`; a per-companion five-second lock prevents a double click from queuing a second change.
+- **Combat:** **Tank First** waits for the tank; **Gap Closers** controls warrior Charge and Intercept; **Guard Flanks** skips an optional rear flank near an idle hostile. Tactics repaint from the server's last payload.
 - **⋯** (bottom right) holds what is clicked monthly: **Map**, **Train**, **Teach skills**,
   **Level**, **Untrack** and **Release**.
 - The dot on each roster tab is that companion's state: its class colour while it is in the
@@ -160,22 +140,13 @@ that has not reached them yet says whether it is the level or the setting.
 The system line `Delivery receipts 1` enables delivery progress and receipts. It
 is independent of `Sync capabilities 1`, which covers snapshots and heartbeat.
 
-The orders panel reads three lines, each carrying the realm's own values first:
+The card reads the options, tactics and hunt payloads (each may include a realm row):
 
     Options realm=2,1,1,1,0|Vorrin=0,0,3,0,1,loose|Bess=0,0,0,0,0,-
-    Tactics realm=On,Off,Off|Vorrin=201|Bess=000
+    Tactics realm=On,Off,Free|Vorrin=201|Bess=000
     Hunt realm=On,30|Vorrin=2,25,25|Bess=0,30,0
 
-`realm=` is the config's own answer, in the order the rows appear; every companion row is what
-is stored (0 means "inherit", so the realm row is what resolves it). For the options line that
-is the whispers, hand-in, quiet-craft, town-trades and mail digits followed by its formation
-preset, or `-` for "follows the party preset". The tactics realm row is words rather than
-digits because the realm's gap answer has a fourth state - charge left alone when
-`SuppressGapClosers` is off - that no companion digit expresses; the hunt realm row is the mode
-word and the reach in yards. That is why any row can say **Default - the realm runs Every
-refusal** without guessing, and why a stored 0 and a value that happens to equal the realm look
-different on the card. `Options unavailable` replaces the options line when the server has no
-options migration: those rows are then disabled rather than silently writing nowhere.
+Each chip sends one immediate command: role, engage, quiet craft, hunt, hunt reach, tactics, or options. For options, the addon uses the option key and next word from the parsed option table. Clicks do not update local state; the next protocol refresh is authoritative. Older servers may omit realm rows; the addon continues to paint stored companion answers without inventing the realm value. `Options unavailable` disables option chips if the server has no options migration.
 
 ## Why a separate addon
 
