@@ -420,6 +420,16 @@ def main() -> int:
             G.Refresh()
             assert(card2.whyText:GetText():find("behaviour only - the Holy tree needs level 10", 1, true),
                    card2.whyText:GetText())
+
+            -- a companion whose class the payload has not carried yet must never be cycled as a
+            -- warrior: that is what walked a priest into "role Sellin tank", refused as unsupported
+            local unknown = G._RolesFor({ classId = nil })
+            assert(unknown[1] == "auto" and unknown[2] == "dps",
+                   "an unknown class picked the ladder " .. tostring(unknown[2]))
+            local priest = G._RolesFor({ classId = 5 })
+            assert(priest[2] == "healer", "a priest's ladder starts on " .. tostring(priest[2]))
+            local warrior = G._RolesFor({ classId = 1 })
+            assert(warrior[2] == "tank", "a warrior's ladder starts on " .. tostring(warrior[2]))
             G.Toggle()
         """)
         print("PASS  two cards paint from payloads; all 12 chip commands exact; no popup opened")

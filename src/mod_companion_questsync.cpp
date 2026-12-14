@@ -1590,7 +1590,17 @@ namespace
                 continue;
             }
 
-            bool const present = ai->HasStrategy(edit.name, edit.state);
+            // An added strategy is stored under the name it calls itself, and that is often not
+            // the alias asked for: "+heal" on a priest installs the strategy named "disc", "+tank"
+            // on a warrior installs "prot". Verifying the alias reports a miss on a switch that
+            // actually worked - and then reverts a name that was never there, leaving the spec
+            // behind. Resolve once, then apply, verify and record the name the engine really holds.
+            std::string stored = edit.name;
+            if (edit.add)
+                if (Strategy* strategy = ai->GetAiObjectContext()->GetStrategy(edit.name))
+                    stored = strategy->getName();
+
+            bool const present = ai->HasStrategy(stored, edit.state);
             if (edit.add == present)
                 continue;
 
@@ -1602,24 +1612,31 @@ namespace
                 if (!ai->HasStrategy(name, edit.state))
                     record(name, edit.state, false);
 
-            // verify the edit landed, in both directions: a "+tank" that leaves the strategy
-            // absent means this class has no such strategy, and a "-bear" that leaves the
-            // strategy present means the companion is still in that form - the second is the
-            // bug a druid reports as "it is still a bear"
-            if (ai->HasStrategy(edit.name, edit.state) != edit.add)
+            // verify the edit landed, in both directions: an added strategy the engine does not
+            // hold means this class has none by that name, and a removal that leaves the strategy
+            // present means the companion is still in that form - the second is the bug a druid
+            // reports as "it is still a bear"
+            if (ai->HasStrategy(stored, edit.state) != edit.add)
             {
                 if (!missed.empty())
                     missed += ",";
                 missed += edit.add ? edit.name : std::string("-") + edit.name;
             }
             else
-                record(edit.name, edit.state, edit.add);
+                record(stored, edit.state, edit.add);
         }
 
         // Adding another strategy can replace an earlier one in the same strategy group.
         for (RoleStrategyEdit const& edit : edits)
-            if (ai->HasStrategy(edit.name, edit.state) != edit.add && missed.find(edit.name) == std::string::npos)
+        {
+            if (!edit.add)
+                continue;
+            std::string stored = edit.name;
+            if (Strategy* strategy = ai->GetAiObjectContext()->GetStrategy(edit.name))
+                stored = strategy->getName();
+            if (!ai->HasStrategy(stored, edit.state) && missed.find(edit.name) == std::string::npos)
                 missed += " " + std::string(edit.name);
+        }
         return missed;
     }
 

@@ -114,7 +114,7 @@ class RoleSwitchWorkflow(unittest.TestCase):
                                    timeout=60)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             for scenario in ('round-trip', 'strategies', 'gear-only', 'wrong-tree', 'controlled',
-                             'strategies-retry', 'strategies-refused'):
+                             'strategies-retry', 'strategies-refused', 'priest-healer', 'warrior-tank'):
                 with self.subTest(scenario=scenario):
                     run = subprocess.run([str(exe), scenario], cwd=folder, capture_output=True, text=True, timeout=15)
                     self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

@@ -138,6 +138,40 @@ tabs keep their state dots; the six chips in each row fit inside the 616px padde
 | Hunt/Reach realm row and legacy fallback | `test_quest_hunt_contract.py` |
 | Exact command per click, repaint from payload, gated chips disabled with their answer still visible, the signpost sentence naming them, a valid role producing no sentence at all, a priest's Role stepping to `healer` | `lua_sandbox.py` |
 
+## How a role switch runs, in order
+
+One sequence, the same for every role. Nothing is guessed and nothing is retried to hide a fault:
+
+1. **Queue** - `role <name> <role>` stores the wish and answers "will switch to X when ready". The
+   card shows the new role only once the server has actually applied it.
+2. **Gate** - it waits for both sides to be out of combat and for the role-change cooldown (60s).
+   Two bag slots must be free before any kit is built. Refusals here name the reason and change
+   nothing: `it is fighting - a role settles out of combat`, `N s to go`, `free two bag slots`.
+3. **Class check** - `RoleSpecTab` decides whether the class can hold the role at all: no tank for
+   a priest, no healer for a warrior or rogue. Refused with `unsupported role` before anything moves.
+4. **Spec** - the talent tree for the role is applied (a priest healer is Discipline, a druid tank
+   is Feral). It is level-gated: below the tree's minimum the tree stays put and the switch is
+   *behaviour only* - the card says so on the Role chip instead of pretending.
+5. **Hands** - the kit the role needs is equipped (shield for tanking, one-hander for healing) and
+   verified; the previous hands are saved first so nothing is lost.
+6. **Strategies** - the role's AI strategies are applied and each one verified **by the name the
+   engine actually stores**. This is the step that used to fail in silence: the engine keeps a
+   strategy under its own name, and the alias differs per class - `+heal` on a priest installs
+   `disc`, `+tank` on a warrior installs `prot`, `+tank` on a druid installs `bear`. Verifying the
+   alias reported a miss on a switch that had worked, rolled the loadout back, and reverted a name
+   that was never there. The module now asks the engine for the stored name once and applies,
+   verifies and records *that*, so Auto can take it back later.
+7. **Store** - the previous role's hands and talents are kept under the old role, so switching back
+   restores them.
+8. **Publish** - one `Comp` line tells the card what happened, and the player gets one line in chat.
+
+If a strategy still will not stick, the switch is *not* refused on the first miss: a companion
+summoned a moment earlier may have no combat engine to write into, and playerbots drops an edit
+that lands while it rebuilds as the spec changes. The loadout is put back exactly as it was, the
+engine is rebuilt once, and the attempt repeats at 3s and 6s; only after 3 attempts or 15s does the
+role refuse, and then the refusal names the strategy and the set the engine holds instead.
+
+
 ## Which build is running
 
 The client builds its addon list - and the TOC version it reports - when it enumerates addons at

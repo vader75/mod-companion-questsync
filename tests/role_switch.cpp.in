@@ -1,4 +1,5 @@
 #include <array>
+#include <cstdio>
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -9,7 +10,7 @@
 #include <vector>
 using uint8 = uint8_t;
 using uint32 = uint32_t;
-constexpr int CLASS_DRUID=11, CLASS_DEATH_KNIGHT=6;
+constexpr int CLASS_DRUID=11, CLASS_DEATH_KNIGHT=6, CLASS_PRIEST=5, CLASS_WARRIOR=1;
 uint32 constexpr kRoleStrategyRetrySeconds = 3, kRoleStrategySettleSeconds = 15, kRoleStrategyAttempts = 3;
 struct ObjectGuid {
     uint32 id = 0;
@@ -35,8 +36,31 @@ std::map<uint32, std::vector<AppliedEdit>> g_roleApplied;
 std::map<uint32, int> g_roleNotes, g_roleApplyAt;
 enum BotState { BOT_STATE_COMBAT, BOT_STATE_NON_COMBAT, BOT_STATE_DEAD, BOT_STATE_MAX };
 using StrategySnapshot = std::array<std::vector<std::string>, BOT_STATE_MAX>;
+std::string applied;
+int writes, confirms, refusals, publishes, retryNotes;
+bool custody=true, failStore=false, failStrategy=false;
+struct PlayerbotAI;
+struct Strategy {
+    std::string name;
+    std::string const& getName() const { return name; }
+};
+struct FakeContext {
+    PlayerbotAI* ai;
+    Strategy holder;
+    Strategy* GetStrategy(std::string const name);
+};
 struct PlayerbotAI {
     StrategySnapshot strategies;
+    std::map<std::string, std::string> aliases{{"heal", "disc"}, {"tank", "prot"}};
+    // the name the engine stores a strategy under, which is the strategy's own getName()
+    std::string Canonical(std::string const& name) {
+        if (name == "tank")
+            return tankAlias;
+        auto const found = aliases.find(name);
+        return found == aliases.end() ? name : found->second;
+    }
+    FakeContext ctx{this};
+    FakeContext* GetAiObjectContext() { return &ctx; }
     std::vector<std::string> GetStrategies(BotState state) { return strategies[state]; }
     bool HasStrategy(std::string const& name, BotState state) {
         auto const& names=strategies[state];
@@ -44,23 +68,34 @@ struct PlayerbotAI {
     }
     std::string tankAlias="tank";
     void ChangeStrategy(std::string const& change, BotState state) {
+        if (failStrategy && change.front() == '+')
+            return;                        // the silent drop a torn-down engine performs
         auto& names=strategies[state];
-        auto const name=change.substr(1);
+        auto const name=Canonical(change.substr(1));
         std::erase(names,name);
         if (change.front()=='+') {
             for (auto const& siblings : {std::set<std::string>{"bear","cat","resto"},
-                                          std::set<std::string>{"blood","frost","unholy"}})
+                                          std::set<std::string>{"blood","frost","unholy"},
+                                          std::set<std::string>{"disc","shadow","holy heal","holy dps"},
+                                          std::set<std::string>{"prot","arms","fury"}})
                 if (siblings.contains(name))
                     std::erase_if(names,[&](auto const& existing) { return siblings.contains(existing); });
-            names.push_back(name == "tank" ? tankAlias : name);
+            names.push_back(name);
         }
     }
     int resetCalls = 0;
-    void ResetStrategies() { strategies = {}; }
-    void SelectiveResetStrategies(BotState state) { ++resetCalls; strategies[state] = {}; }
+    // A reset rebuilds the bot's own set; it does not leave the engine bare. Modelling it as
+    // "empty" made the fixture disagree with playerbots about what a respec leaves behind.
+    std::vector<std::string> nativeSet{"dps"};
+    void ResetStrategies() { strategies = {}; strategies[BOT_STATE_COMBAT] = nativeSet; }
+    void SelectiveResetStrategies(BotState state) {
+        ++resetCalls;
+        strategies[state] = state == BOT_STATE_COMBAT ? nativeSet : std::vector<std::string>{};
+    }
 };
 uint32 g_fakeNow = 1600000000;
 #define time(ignored) g_fakeNow
+Strategy* FakeContext::GetStrategy(std::string const name) { holder.name = ai->Canonical(name); return &holder; }
 constexpr int INVENTORY_SLOT_BAG_0=0, EQUIPMENT_SLOT_MAINHAND=0, EQUIPMENT_SLOT_OFFHAND=1;
 constexpr int ITEM_CLASS_WEAPON=1, INVTYPE_2HWEAPON=2;
 struct Item {
@@ -102,9 +137,6 @@ struct Player {
     Item* GetItemByPos(int,int) { return &weapon; }
     void DestroyItem(int,int,bool) { assert(false); }
 };
-std::string applied;
-int writes, confirms, refusals, publishes, retryNotes;
-bool custody=true, failStore=false, failStrategy=false;
 struct ChatHandler {
     ChatHandler(Player*) {}
     template<class... Args> void PSendSysMessage(std::string const& fmt, Args...) {
@@ -154,7 +186,6 @@ struct PlayerbotFactory {
 bool RoleHandsFit(Player* p,std::string const& role) { return role != "tank" || p->hands[1].id == 22; }
 bool FitKitPiece(Player* p,int,KitPiece,std::vector<ObjectGuid>*) { p->hands[0]={21}; return true; }
 void RepairKitShape(Player* p,std::string const&,std::vector<ObjectGuid>*) { p->hands[1]={22}; }
-std::string FixtureRevertRoleStrategies(Player*) { return {}; }
 std::string JoinStrategyNames(PlayerbotAI* ai, BotState state) {
     std::string names;
     for (auto const& name : ai->GetStrategies(state)) { if (!names.empty()) names += ","; names += name; }
@@ -163,15 +194,11 @@ std::string JoinStrategyNames(PlayerbotAI* ai, BotState state) {
 bool RestoreRoleStrategies(PlayerbotAI* ai, StrategySnapshot const& snapshot,uint8 first=0) {
     for(unsigned i=first;i<snapshot.size();++i) ai->strategies[i]=snapshot[i]; return true;
 }
-std::string FixtureApplyRoleStrategies(Player* p,std::string const& role) {
-    p->ai.strategies[0]={role}; return failStrategy ? "missing" : "";
-}
-
-#define ApplyRoleStrategies FixtureApplyRoleStrategies
-#define RevertRoleStrategies FixtureRevertRoleStrategies
+// The processor calls the real applier and reverter, defined further down with the rest of the
+// production text: standing them in was how the preset tests drifted from the code they pin.
+std::string ApplyRoleStrategies(Player* bot, std::string const& requested);
+std::string RevertRoleStrategies(Player* bot);
 // PRODUCTION_PROCESS
-#undef ApplyRoleStrategies
-#undef RevertRoleStrategies
 
 // PRODUCTION_EDITS
 
@@ -180,6 +207,13 @@ int main(int argc, char** argv)
     Player owner, bot;
     owner.guid={1};
     std::string const scenario = argc > 1 ? argv[1] : "round-trip";
+    auto const queue = [&](std::string role) {
+        g_roleSwitches[2].pending = role;
+        g_roleSwitches[2].strategyMisses = 0;
+        g_roleSwitches[2].waitFrom = g_fakeNow;
+        g_roleSwitches[2].nextTryAt = 0;
+        g_roleSwitches[2].engineRebuilt = false;
+    };
     if (scenario == "strategies")
     {
         for (auto [klass, name] : {std::pair{CLASS_DRUID, "bear"}, std::pair{CLASS_DEATH_KNIGHT, "blood"}})
@@ -208,6 +242,57 @@ int main(int argc, char** argv)
         assert(ApplyRoleStrategies(&bot,"dps").empty() && bot.ai.HasStrategy("cat",BOT_STATE_COMBAT));
         assert(!bot.ai.HasStrategy("bear",BOT_STATE_COMBAT));
         assert(ApplyRoleStrategies(&bot,"auto").empty() && bot.ai.HasStrategy("bear",BOT_STATE_COMBAT));
+        return 0;
+    }
+    if (scenario == "priest-healer")
+    {
+        // The bug that made a priest refuse healer for days: "+heal" installs the strategy named
+        // "disc", so checking HasStrategy("heal") reported a miss on a switch that had worked, and
+        // the rollback then reverted a name that was never there - leaving the spec behind.
+        bot.klass = CLASS_PRIEST;
+        bot.talents = {{101, 2}};
+        bot.ai.nativeSet = {"shadow"};
+        bot.ai.strategies[BOT_STATE_COMBAT] = {"shadow"};
+        applied = "auto";
+        g_roleSwitches[2] = {1, "healer", {}};
+
+        assert(ProcessPendingRoleSwitch(&owner, &bot, 2));
+        assert(applied == "healer" && writes == 1 && confirms == 1 && refusals == 0 && retryNotes == 0);
+        if (!bot.ai.HasStrategy("disc", BOT_STATE_COMBAT)) {
+            fprintf(stderr, "combat set:");
+            for (auto const& n : bot.ai.GetStrategies(BOT_STATE_COMBAT)) fprintf(stderr, " [%s]", n.c_str());
+            fprintf(stderr, "\napplied=%s writes=%d confirms=%d refusals=%d\n", applied.c_str(), writes, confirms, refusals);
+        }
+        assert(bot.ai.HasStrategy("disc", BOT_STATE_COMBAT));
+        assert(!bot.ai.HasStrategy("shadow", BOT_STATE_COMBAT));
+        // the ledger has to hold the name the engine really keeps, or Auto cannot take it back
+        bool recordedDisc = false;
+        for (auto const& edit : g_roleApplied[2])
+            if (edit.name == "disc" && edit.added)
+                recordedDisc = true;
+        assert(recordedDisc);
+
+        queue("auto");
+        assert(ProcessPendingRoleSwitch(&owner, &bot, 2));
+        assert(!bot.ai.HasStrategy("disc", BOT_STATE_COMBAT));
+        assert(applied == "auto" && refusals == 0);
+        return 0;
+    }
+    if (scenario == "warrior-tank")
+    {
+        // same alias, the other direction: "+tank" is the strategy named "prot"
+        bot.klass = CLASS_WARRIOR;
+        bot.talents = {{101, 2}};
+        bot.ai.tankAlias = "prot";     // the engine's warrior tank strategy calls itself "prot"
+        bot.ai.nativeSet = {"fury"};
+        bot.ai.strategies[BOT_STATE_COMBAT] = {"fury"};
+        applied = "auto";
+        bot.hands = {{{21}, {22}}};
+        g_roleSwitches[2] = {1, "tank", {}};
+
+        assert(ProcessPendingRoleSwitch(&owner, &bot, 2));
+        assert(applied == "tank" && writes == 1 && confirms == 1 && refusals == 0 && retryNotes == 0);
+        assert(bot.ai.HasStrategy("prot", BOT_STATE_COMBAT));
         return 0;
     }
     if (scenario == "strategies-retry")
@@ -299,13 +384,6 @@ int main(int argc, char** argv)
         assert(!writes && !confirms && refusals==1 && applied=="tank" && bot.talents==before);
         return 0;
     }
-    auto const queue = [&](std::string role) {
-        g_roleSwitches[2].pending = role;
-        g_roleSwitches[2].strategyMisses = 0;
-        g_roleSwitches[2].waitFrom = g_fakeNow;
-        g_roleSwitches[2].nextTryAt = 0;
-        g_roleSwitches[2].engineRebuilt = false;
-    };
     applied="dps";
     auto const dpsHands=bot.hands;
     auto const dpsTalents=bot.talents;
@@ -350,6 +428,12 @@ int main(int argc, char** argv)
     queue("dps");
     assert(ProcessPendingRoleSwitch(&owner,&bot,2));
     assert(writes==3 && confirms==2 && publishes==2 && applied=="dps");
+    if (!(bot.hands==dpsHands)) { fprintf(stderr,"back-to-dps hands:");
+        for (auto const& h : bot.hands) fprintf(stderr," [%llu]",(unsigned long long)h.id); fprintf(stderr,"\n"); }
+    if (!(bot.talents==dpsTalents)) { fprintf(stderr,"back-to-dps talents:");
+        for (auto const& tl : bot.talents) fprintf(stderr," [%u,%u]",tl.first,tl.second); fprintf(stderr,"\n"); }
+    if (!(bot.ai.strategies==dpsStrategies)) { fprintf(stderr,"back-to-dps combat:");
+        for (auto const& n : bot.ai.GetStrategies(BOT_STATE_COMBAT)) fprintf(stderr," [%s]",n.c_str()); fprintf(stderr,"\n"); }
     assert(bot.hands==dpsHands && bot.talents==dpsTalents && bot.ai.strategies==dpsStrategies);
     assert(g_roleSwitches[2].saved.at("tank").hands==tankHands);
 }

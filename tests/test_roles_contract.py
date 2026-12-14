@@ -86,7 +86,15 @@ class StrategyContract(unittest.TestCase):
         body = SOURCE.split("    std::string ApplyRoleStrategies(Player* bot,", 1)[1].split("    /// Undo the role edits", 1)[0]
         self.assertIn("ai->ChangeStrategy(std::string(edit.add ? \"+\" : \"-\") + edit.name, edit.state);",
                       body)
-        self.assertIn("if (ai->HasStrategy(edit.name, edit.state) != edit.add)", body)
+        # an added strategy is verified by the name the engine stores it under, not by the alias
+        # that was asked for: "+heal" on a priest installs "disc", and checking "heal" reported a
+        # miss on a switch that had worked
+        self.assertIn("if (Strategy* strategy = ai->GetAiObjectContext()->GetStrategy(edit.name))", body)
+        self.assertIn("stored = strategy->getName();", body)
+        self.assertIn("if (ai->HasStrategy(stored, edit.state) != edit.add)", body)
+        self.assertIn("record(stored, edit.state, edit.add);", body)
+        # and the revert has to undo that same stored name, or the spec stays behind
+        self.assertNotIn("record(edit.name, edit.state, edit.add)", body)
 
     def test_the_role_is_re_asserted_because_playerbots_resets_strategies(self):
         body = slice_from("    void ReconcileRoles(Player* owner)")
@@ -251,7 +259,14 @@ class AddonContract(unittest.TestCase):
         self.assertIn('if advise ~= "" then parts[#parts + 1] = "Worth knowing: " .. advise .. "." end', UI)
         # `fits and nil or text` is always text in Lua - that flagged every valid role as n/a
         self.assertNotIn('and nil\n            or ("no "', UI)
-        self.assertIn('local why\n        if not RoleFitsClass(companion, current) then', UI)
+        self.assertIn('local why\n        if not tonumber(companion.classId) then', UI)
+        self.assertIn('why = "class not known yet - press Refresh"', UI)
+        self.assertIn('if not RoleFitsClass(companion, current) then', UI)
+        # an unknown class must never be guessed as a warrior: that walked a priest into
+        # "role ... tank", refused as unsupported
+        self.assertIn('local SAFE_ROLES = { "auto", "dps", "support" }', UI)
+        self.assertIn('return (klass and ROLES_BY_CLASS[klass]) or SAFE_ROLES', UI)
+        self.assertNotIn('ROLES_BY_CLASS[companion and companion.classId or 1]', UI)
 
     def test_role_notes_do_not_replace_the_stored_answer(self):
         self.assertIn('G.RoleNotes[name] = true', CORE)

@@ -405,9 +405,16 @@ local MELEE_CLASSES = { [1] = true, [2] = true, [4] = true, [6] = true, [7] = tr
 --- nothing outside a warrior, whatever the realm row says.
 local GAP_CLOSER_FAMILY = 1
 
+--- The roles every class can hold. An unknown class must never be guessed as a warrior: that
+--- walked a priest into `role ... tank`, which the server refuses - so the card must fall back to
+--- the ladder that is safe for anybody rather than the first one in the table.
+local SAFE_ROLES = { "auto", "dps", "support" }
+
 local function RolesFor(companion)
-    return ROLES_BY_CLASS[companion and companion.classId or 1] or ROLE_ORDER
+    local klass = tonumber(companion and companion.classId)
+    return (klass and ROLES_BY_CLASS[klass]) or SAFE_ROLES
 end
+G._RolesFor = RolesFor    -- test seam: the ladder the Role chip will cycle
 
 local function RoleFitsClass(companion, role)
     for _, candidate in ipairs(RolesFor(companion)) do
@@ -528,7 +535,9 @@ local function OrderState(card, id)
         -- NOT `fits and nil or text`: in Lua that always yields the text, because `true and nil`
         -- is nil and nil or text is text. That mistake flagged a valid role as n/a on every card.
         local why
-        if not RoleFitsClass(companion, current) then
+        if not tonumber(companion.classId) then
+            why = "class not known yet - press Refresh"
+        elseif not RoleFitsClass(companion, current) then
             why = "no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class")
         else
             -- A role below the server's talent gate is behaviour only: the strategies change, the
