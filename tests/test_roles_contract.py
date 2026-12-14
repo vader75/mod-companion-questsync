@@ -233,7 +233,20 @@ class AddonContract(unittest.TestCase):
 
     def test_the_chip_shows_the_server_stored_role(self):
         self.assertIn('local current = G.Roles and G.Roles[name]', UI)
-        self.assertIn('return current, false, nil, NextInOrder(ROLE_ORDER, current), true, current', UI)
+        self.assertIn('return current, false, nil, nextRole, true, current, why, true', UI)
+
+    def test_each_class_cycles_only_the_roles_it_can_carry(self):
+        # the server queues any role for any class and respecs; a priest on tank lands on shadow
+        # and reports ":na". The card must not walk a player into that, so the ladder is per class.
+        self.assertIn('local ROLES_BY_CLASS = {', UI)
+        self.assertIn('[5]  = { "auto", "healer", "dps", "support" }', UI)   # priest: no tank tree
+        self.assertIn('[1]  = { "auto", "tank", "dps", "support" }', UI)     # warrior: no heal tree
+        self.assertIn('[11] = { "auto", "tank", "healer", "dps", "support" }', UI)
+        self.assertIn('local nextRole = NextInOrder(roleList, RoleFitsClass(card.companion, current) and current or roleList[1])', UI)
+
+    def test_a_stored_role_the_class_cannot_carry_is_flagged_not_hidden(self):
+        self.assertIn('or ("no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class"))', UI)
+        self.assertIn('if reason then flag = "n/a" end', UI)
 
     def test_role_notes_do_not_replace_the_stored_answer(self):
         self.assertIn('G.RoleNotes[name] = true', CORE)

@@ -704,7 +704,10 @@ listener:SetScript("OnEvent", function(_, event, message)
                 -- role, and the card says so instead of pretending the role took
                 local role, policy, flag = rest:match("^(%a+)/?(%a*)(.*)$")
                 G.Roles[name] = role
-                if policy ~= "" then G.Engage[name] = policy end
+                -- The server appends "/policy" only when the policy is not auto, so a missing
+                -- segment IS auto - reading it any other way greyed the Engage chip out for every
+                -- companion that had never been given one.
+                G.Engage[name] = policy ~= "" and policy or "auto"
                 local flags = flag or ""
                 -- ":na" = this class cannot honour part of the role; ":q" = quiet (threat down)
                 if flags:find(":na") then G.RoleNotes[name] = true end

@@ -356,6 +356,43 @@ end
 -- ---------------------------------------------------------------------------
 
 local ROLE_ORDER = { "auto", "tank", "healer", "dps", "support" }
+
+--- What each class can actually carry. The server accepts all five roles for anybody, queues the
+--- switch and respecs; a priest put on tank then reports ":na" (could not establish) because there
+--- is no tank tree behind it - the spec it lands on is shadow. Offering the role anyway is how a
+--- card talks a player into a companion that cannot do the job, so the Role chip only cycles what
+--- the class has a tree for.
+local ROLES_BY_CLASS = {
+    [1]  = { "auto", "tank", "dps", "support" },              -- warrior
+    [2]  = { "auto", "tank", "healer", "dps", "support" },    -- paladin
+    [3]  = { "auto", "dps", "support" },                      -- hunter
+    [4]  = { "auto", "dps", "support" },                      -- rogue
+    [5]  = { "auto", "healer", "dps", "support" },            -- priest - no tank tree at all
+    [6]  = { "auto", "tank", "dps", "support" },              -- death knight
+    [7]  = { "auto", "healer", "dps", "support" },            -- shaman
+    [8]  = { "auto", "dps", "support" },                      -- mage
+    [9]  = { "auto", "dps", "support" },                      -- warlock
+    [11] = { "auto", "tank", "healer", "dps", "support" },    -- druid
+}
+
+--- Classes that swing: the two combat tactics that shape a pull are gated on
+--- PlayerbotAI::IsMelee on the server, and a caster never sees the actions they gate.
+local MELEE_CLASSES = { [1] = true, [2] = true, [4] = true, [6] = true, [7] = true, [11] = true }
+
+--- Gap closers are one spell family in this module - Charge and its ranks - so the tactic means
+--- nothing outside a warrior, whatever the realm row says.
+local GAP_CLOSER_FAMILY = 1
+
+local function RolesFor(companion)
+    return ROLES_BY_CLASS[companion and companion.classId or 1] or ROLE_ORDER
+end
+
+local function RoleFitsClass(companion, role)
+    for _, candidate in ipairs(RolesFor(companion)) do
+        if candidate == role then return true end
+    end
+end
+
 local ENGAGE_ORDER = { "auto", "mine", "joined", "never" }
 
 local function NextInOrder(order, current)
@@ -371,7 +408,11 @@ local function CycleRole(card)
     if not name or G.Roles == nil then return end
     G.RoleLockAt = G.RoleLockAt or {}
     if (G.RoleLockAt[name] or 0) > GetTime() then return end
-    local nextRole = NextInOrder(ROLE_ORDER, G.Roles[name] or "auto")
+    -- a stored role the class cannot carry (a priest left on tank) is not in this ladder, so the
+    -- first click lands on the first role the class can actually do
+    local roleList = RolesFor(card.companion)
+    local current = G.Roles[name] or "auto"
+    local nextRole = NextInOrder(roleList, RoleFitsClass(card.companion, current) and current or roleList[1])
     if G.Run(".companionsync role " .. name .. " " .. nextRole) then
         G.RoleLockAt[name] = GetTime() + 5
     end
@@ -437,36 +478,49 @@ local ORDER_ABOUT = {
 local function OrderState(card, id)
     local companion = card.companion
     local name = companion and companion.name
-    if not name then return "Unavailable", false, nil, nil, false, nil end
+    -- the seventh value is why the chip cannot be used, so a grey chip can say so instead of
+    -- leaving the player to guess between "not loaded yet" and "not allowed"
+    if not name then return "Unavailable", false, nil, nil, false, nil, "no companion" end
 
     local option = OptionRowFor(id)
     if option then
-        if G.OptionsAvailable ~= true then return "Unavailable", false, nil, nil, false, nil end
+        if G.OptionsAvailable ~= true then
+            return "Unavailable", false, nil, nil, false, nil, "the server has no options migration"
+        end
         local value, inherited = G.OptionState(name, option)
         local label = G.OptionLabel(option, value)
         local realm = inherited and G.OptionRealmLabel(option) or nil
-        return label, inherited, realm, G.OptionNext(option, name).label, true, realm or label
+        return label, inherited, realm, G.OptionNext(option, name).label, true, realm or label, nil
     end
 
     if id == "role" then
         local current = G.Roles and G.Roles[name]
-        if not current then return "Unavailable", false, nil, nil, false, nil end
-        return current, false, nil, NextInOrder(ROLE_ORDER, current), true, current
+        if not current then return "Unavailable", false, nil, nil, false, nil, "waiting for the roles line" end
+        local roleList = RolesFor(companion)
+        local nextRole = NextInOrder(roleList, RoleFitsClass(companion, current) and current or roleList[1])
+        if (G.RoleLockAt and G.RoleLockAt[name] or 0) > GetTime() then
+            return current, false, nil, nextRole, false, current, "the last change is settling"
+        end
+        -- an unfit role is still shown: it is what the companion is on, and hiding it would leave
+        -- the player wondering why the companion behaves like a tank
+        local why = RoleFitsClass(companion, current) and nil
+            or ("no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class"))
+        return current, false, nil, nextRole, true, current, why, true
     elseif id == "engage" then
         local policy = G.Engage and G.Engage[name]
-        if not policy then return "Unavailable", false, nil, nil, false, nil end
-        return policy, false, nil, NextInOrder(ENGAGE_ORDER, policy), true, policy
+        if not policy then return "Unavailable", false, nil, nil, false, nil, "waiting for the roles line" end
+        return policy, false, nil, NextInOrder(ENGAGE_ORDER, policy), true, policy, nil
     elseif id == "hunt" then
         local hunt = G.QuestHunt and G.QuestHunt[name]
-        if not hunt then return "Unavailable", false, nil, nil, false, nil end
+        if not hunt then return "Unavailable", false, nil, nil, false, nil, "waiting for the hunt line" end
         local realm = G.QuestHuntRealm and G.QuestHuntRealm.mode or nil
         local text = hunt.mode == 1 and "Off" or hunt.mode == 2 and "On" or "Default"
         return text, hunt.mode == 0, hunt.mode == 0 and realm or nil,
             hunt.mode == 0 and "On" or hunt.mode == 1 and "Default" or "Off", true,
-            (hunt.mode == 0 and realm) or text
+            (hunt.mode == 0 and realm) or text, nil
     elseif id == "reach" then
         local hunt = G.QuestHunt and G.QuestHunt[name]
-        if not hunt then return "Unavailable", false, nil, nil, false, nil end
+        if not hunt then return "Unavailable", false, nil, nil, false, nil, "waiting for the hunt line" end
         local stored = hunt.stored or 0
         local realmYards = G.QuestHuntRealm and G.QuestHuntRealm.reach
         local realm = realmYards and (realmYards .. "y") or nil
@@ -476,16 +530,27 @@ local function OrderState(card, id)
         end
         return (stored == 0 and "Realm" or (stored .. "y")), stored == 0, stored == 0 and realm or nil,
             (nextReach == 0 and "Realm" or (nextReach .. "y")), true,
-            (stored == 0 and realm) or (stored .. "y")
+            (stored == 0 and realm) or (stored .. "y"), nil
     end
 
     local tactics = G.CombatTactics and G.CombatTactics[name]
     local label = TacticLabel(tactics, id)
-    if not label then return "Unavailable", false, nil, nil, false, nil end
+    if not label then return "Unavailable", false, nil, nil, false, nil, "waiting for the tactics line" end
+
+    -- Two of the three only see an action on a class that swings (the server gates them on
+    -- PlayerbotAI::IsMelee), and gap closers are the warrior's Charge family. Offering a lever the
+    -- class cannot pull is the same lie as offering a priest the tank role.
+    if id == "gap" and companion.classId ~= GAP_CLOSER_FAMILY then
+        return label, false, nil, nil, false, label, "gap closers are a warrior's Charge", true
+    end
+    if (id == "tank" or id == "flank") and not MELEE_CLASSES[companion.classId or 0] then
+        return label, false, nil, nil, false, label,
+            (id == "tank" and "only a class that swings leads the pull" or "only a class that swings guards a flank"), true
+    end
     local inherited = label == "Default"
     local realm = inherited and G.CombatTacticsRealm and G.CombatTacticsRealm[id] or nil
     local nextLabel = label == "Default" and "Off" or label == "Off" and (id == "gap" and "When safe" or "On") or "Default"
-    return label, inherited, realm, nextLabel, true, (inherited and realm) or label
+    return label, inherited, realm, nextLabel, true, (inherited and realm) or label, nil
 end
 
 --- One chip click advances and sends one setting immediately.
@@ -522,13 +587,31 @@ local function OrderTooltip(card, id)
     end
     if not row then return end
 
-    local label, inherited, realm, nextLabel, available = OrderState(card, id)
+    local label, inherited, realm, nextLabel, available, _, reason, keepValue = OrderState(card, id)
     GameTooltip:AddLine(row.label .. " - " .. companion.name, 1, 0.85, 0.4)
     if ORDER_ABOUT[id] then GameTooltip:AddLine(ORDER_ABOUT[id], 0.85, 0.85, 0.85, true) end
 
     if not available then
-        GameTooltip:AddLine("Not available yet - the server has not sent this answer.", 0.75, 0.6, 0.4, true)
+        if keepValue then
+            GameTooltip:AddLine("This companion cannot use it here - " .. (reason or "the class cannot honour it") .. ".",
+                0.85, 0.6, 0.35, true)
+        else
+            GameTooltip:AddLine("Not available yet - " .. (reason or "the server has not sent this answer") .. ".",
+                0.75, 0.6, 0.4, true)
+        end
+        if reason == "the server has no options migration" then
+            GameTooltip:AddLine("Apply sql/companion-options.sql once, then reload.", 0.6, 0.6, 0.62, true)
+        elseif reason == "the last change is settling" then
+            GameTooltip:AddLine("The server allows one role change per companion per window.", 0.6, 0.6, 0.62, true)
+        else
+            GameTooltip:AddLine("The server answers on its next poll - press Refresh in the footer if it stays.", 0.6, 0.6, 0.62, true)
+        end
         return
+    end
+    if card.rowsFrozen then
+        GameTooltip:AddLine("Out of date - this card is showing its last known answer. Press Refresh.", 0.75, 0.6, 0.4, true)
+    elseif reason then
+        GameTooltip:AddLine("The server cannot honour this here - " .. reason .. ".", 0.85, 0.6, 0.35, true)
     end
 
     if inherited and realm then
@@ -657,11 +740,24 @@ local function CreateCard()
             GameTooltip:Show()
         end, false)
         chip:SetPoint("TOPLEFT", x, y)
-        chip:SetHeight(20)
-        local text = chip:GetFontString()
-        text:SetJustifyH("LEFT")
-        text:SetWidth(width - 14)
-        text:SetHeight(12)
+        chip:SetHeight(32)
+        -- The template's own font string is 12px and clips a long answer mid-word. The chip draws
+        -- two lines instead: a dim 10px name, and the answer itself underneath in 12px.
+        local template = chip:GetFontString()
+        template:SetText("")
+        template:Hide()
+        chip.caption = chip:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        chip.caption:SetPoint("TOPLEFT", 8, -5)
+        chip.caption:SetWidth(width - 16)
+        chip.caption:SetJustifyH("LEFT")
+        chip.caption:SetText(label)
+        chip.caption:SetTextColor(0.55, 0.53, 0.50)
+        chip.value = chip:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        chip.value:SetPoint("TOPLEFT", 8, -16)
+        chip.value:SetWidth(width - 16)
+        chip.value:SetHeight(14)
+        chip.value:SetJustifyH("LEFT")
+        chip.value:SetText("")
         chip.rowId = id
         chip.rowLabel = label
         chip.rowWidth = width
@@ -670,8 +766,8 @@ local function CreateCard()
 
     -- 616px of usable card width, in two labelled zones: what it should do, then how it behaves. The
     -- captions are the whole reason the rows read as two answers rather than one long list.
-    card.chipTitleOne = Label(card, "WHAT IT SHOULD DO", 16, -124)
-    card.chipTitleTwo = Label(card, "HOW IT BEHAVES", 16, -164)
+    card.chipTitleOne = Label(card, "WHAT IT SHOULD DO", 16, -120)
+    card.chipTitleTwo = Label(card, "HOW IT BEHAVES", 16, -170)
     -- widths spend the row: 586 = 616 usable minus five 6px gaps, in both rows
     local CHIP_ONE = { { "role", "Role", 96 }, { "hunt", "Hunt", 96 }, { "reach", "Reach", 96 },
                        { "handin", "Hand-in", 108 }, { "mail", "Mail", 96 }, { "produce", "Craft", 94 } }
@@ -681,12 +777,12 @@ local function CreateCard()
 
     local x = 16
     for _, spec in ipairs(CHIP_ONE) do
-        AddChip(spec[1], spec[2], spec[3], x, -140)
+        AddChip(spec[1], spec[2], spec[3], x, -134)
         x = x + spec[3] + 6
     end
     x = 16
     for _, spec in ipairs(CHIP_TWO) do
-        AddChip(spec[1], spec[2], spec[3], x, -180)
+        AddChip(spec[1], spec[2], spec[3], x, -184)
         x = x + spec[3] + 6
     end
 
@@ -795,18 +891,40 @@ UpdateChips = function(card)
     if not (companion and card.chips) then return end
     for _, chip in ipairs(card.chips) do
         chip.companion = companion
-        local value, inherited, _, _, available, effective = OrderState(card, chip.rowId)
-        local text = available and (effective or value) or "Unavailable"
-        local line = chip.rowLabel .. "  " .. text
-        -- the tag names the inheritance, but a clipped tag is worse than no tag: ~5.2px a character
-        -- at this font, so it only goes on when the whole line fits inside the chip
-        local fits = math.floor(((chip.rowWidth or 96) - 14) / 5.2)
-        if available and inherited and #line + 6 <= fits then line = line .. " " .. COL_TAG .. "realm" .. COL_RESET end
-        chip:SetText(line)
-        local font = chip:GetFontString()
-        if not available or card.rowsFrozen then font:SetTextColor(0.45, 0.45, 0.47)
-        elseif inherited then font:SetTextColor(0.62, 0.62, 0.66)
-        else font:SetTextColor(1.0, 0.82, 0.30) end
+        local value, inherited, _, _, available, effective, reason, keepValue =
+            OrderState(card, chip.rowId)
+
+        -- Three states, and each one says which it is:
+        --   usable            - the answer, in gold (own) or grey (the realm's, tagged)
+        --   cannot apply here - the answer stays visible, the label line carries "n/a" in amber
+        --   nothing to show   - the value line names the line the card is waiting for
+        local text, tone, flag = nil, 0.45, nil
+        if not available then
+            if keepValue then text, flag = effective or value, "n/a" end
+            text = text or reason or "not available"
+        elseif card.rowsFrozen then
+            text, tone = "releasing", 0.45
+        else
+            text = effective or value
+            tone = inherited and 0.66 or 1.0
+            if card.rowsStale then tone = tone * 0.78 end
+            -- usable, but the class cannot honour what is stored (a priest left on tank):
+            -- the value stays, the label line flags it, and one click moves it somewhere real
+            if reason then flag = "n/a" end
+        end
+
+        local caption = chip.rowLabel
+        if flag then caption = caption .. "  " .. COL_WARN .. flag .. COL_RESET
+        elseif available and inherited and not card.rowsFrozen then
+            caption = caption .. "  " .. COL_TAG .. "realm" .. COL_RESET
+        end
+        chip.caption:SetText(caption)
+        chip.value:SetText(text)
+        if keepValue and reason and not available then
+            chip.value:SetTextColor(0.52, 0.52, 0.56)
+        else
+            chip.value:SetTextColor(tone, tone == 1.0 and 0.82 or tone, tone == 1.0 and 0.30 or (tone + 0.04))
+        end
         EnableButton(chip, available and not card.rowsFrozen)
     end
 end
@@ -1249,7 +1367,10 @@ function G.Refresh()
             else
                 card.collectButton:GetFontString():SetTextColor(0.53, 0.53, 0.55)
             end
-            card.rowsFrozen = stale or state.releasing
+            -- releasing replaces every answer (nothing is in force); a stale roster only means the
+            -- values are old, so they stay readable and the header says "Last seen"
+            card.rowsFrozen = state.releasing and true or false
+            card.rowsStale = stale and true or false
             UpdateChips(card)
 
             if online and not state.dead and not state.releasing then

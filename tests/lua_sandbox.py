@@ -31,6 +31,11 @@ local function make_stub()
                 return function(self) local font = rawget(self, "_font"); if not font then font = make_stub(); rawset(self, "_font", font) end; return font end
             end
             if k == "SetFrameStrata" then return function(self, value) self._strata = value end end
+            -- enabled state is part of what the card promises, so the harness has to keep it.
+            -- Stored in the "enabled" field itself, because that is how the tests read a control.
+            if k == "Enable" then return function(self) rawset(self, "enabled", true) end end
+            if k == "Disable" then return function(self) rawset(self, "enabled", false) end end
+            if k == "IsEnabled" then return function(self) return rawget(self, "enabled") ~= false end end
             return function(...) return make_stub() end
         end,
         __newindex = function(t, k, v) rawset(t, k, v) end,
@@ -211,7 +216,7 @@ def main() -> int:
         lua.execute("""
             local event = CORE_SYSTEM_EVENT
             local G = G_SHARED
-            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Comp sync 2: Angren,1,1,32,4,og,110|Bryn,9,2,32,2,o,105")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Comp sync 3: Angren,1,1,32,4,og,110|Bryn,9,2,32,2,o,105|Vesna,5,1,40,2,og,110")
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Angren=tank/joined|Bryn=healer/auto")
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics realm=Off,Off,Free|Angren=201|Bryn=012")
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt realm=On,30|Angren=2,25,25|Bryn=0,30,0")
@@ -229,7 +234,8 @@ def main() -> int:
             end
             assert(card and #card.chips == 12)
             local expected = {
-                role = ".companionsync role Angren healer",
+                -- a warrior's ladder has no healer in it: tank steps to dps, not to healer
+                role = ".companionsync role Angren dps",
                 hunt = ".companionsync hunt Angren default",
                 reach = ".companionsync hunt reach Angren 30",
                 handin = ".companionsync options Angren handin native",
@@ -264,15 +270,68 @@ def main() -> int:
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt realm=On,40|Angren=1,40,40")
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics realm=On,Off,Free|Angren=020")
             G.Refresh()
-            assert(huntChip:GetText():find("Hunt  Off", 1, true), huntChip:GetText())
-            assert(reachChip:GetText():find("Reach  40y", 1, true), reachChip:GetText())
-            assert(gapChip:GetText():find("Gap Closers  When safe", 1, true), gapChip:GetText())
+            assert(huntChip.caption:GetText():find("Hunt", 1, true), huntChip.caption:GetText())
+            assert(huntChip.value:GetText() == "Off", huntChip.value:GetText())
+            assert(reachChip.value:GetText() == "40y", reachChip.value:GetText())
+            assert(gapChip.value:GetText() == "When safe", gapChip.value:GetText())
             -- An older server may omit realm rows; stored values still paint.
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt Angren=2,40,40")
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics Angren=020")
             G.Refresh()
-            assert(huntChip:GetText():find("Hunt  On", 1, true), huntChip:GetText())
-            assert(gapChip:GetText():find("Gap Closers  When safe", 1, true), gapChip:GetText())
+            assert(huntChip.value:GetText() == "On", huntChip.value:GetText())
+            assert(gapChip.value:GetText() == "When safe", gapChip.value:GetText())
+
+            -- A roles line with no "/policy" segment means auto: the chip must be usable and say so,
+            -- not sit greyed out. That is the shape the server sends for every untouched companion.
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Angren=tank|Bryn=healer")
+            G.Refresh()
+            local engageChip
+            for _, chip in ipairs(card.chips) do
+                if chip.rowId == "engage" then engageChip = chip end
+            end
+            assert(engageChip.enabled, "engage chip greyed out on a policy-less roles line")
+            assert(engageChip.value:GetText() == "auto", engageChip.value:GetText())
+
+            -- A chip with nothing behind it names the line it is waiting for instead of a bare
+            -- "Unavailable", so a grey chip is a sentence, not a puzzle.
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt unavailable")
+            G.Refresh()
+            assert(huntChip.value:GetText():find("waiting for the hunt line", 1, true), huntChip.value:GetText())
+            assert(huntChip.enabled == false, "hunt chip still enabled; value=" .. tostring(huntChip.value:GetText()))
+
+            -- A priest cannot tank: the server would queue the switch and then report that it could
+            -- not establish it. The chip must flag the stored role, offer the next role the class
+            -- can carry, and mark the two melee tactics and the warrior's gap closers as unusable.
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Vesna=tank")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics realm=On,Off,Free|Vesna=012")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt realm=On,30|Vesna=0,30,0")
+            G.Refresh()
+            local card2
+            for _, f in ipairs(_CREATED) do
+                local who = rawget(f, "companion")
+                if rawget(f, "chips") and type(who) == "table" and who.name == "Vesna" then card2 = f end
+            end
+            assert(card2, "no card for the priest")
+            local byId = {}
+            for _, chip in ipairs(card2.chips) do byId[chip.rowId] = chip end
+
+            assert(byId.role.value:GetText() == "tank", tostring(byId.role.value:GetText()))
+            assert(byId.role.caption:GetText():find("n/a", 1, true), byId.role.caption:GetText())
+            assert(byId.role.enabled, "a role the player can move off must stay clickable")
+            local before = #CHAT_COMMANDS
+            byId.role:GetScript("OnClick")(byId.role, "LeftButton")
+            assert(CHAT_COMMANDS[#CHAT_COMMANDS] == ".companionsync role Vesna healer",
+                   tostring(CHAT_COMMANDS[#CHAT_COMMANDS]))
+            assert(#CHAT_COMMANDS == before + 1)
+
+            assert(byId.gap.enabled == false, "gap closers offered to a priest")
+            assert(byId.gap.caption:GetText():find("n/a", 1, true), byId.gap.caption:GetText())
+            assert(byId.gap.value:GetText() == "Off", byId.gap.value:GetText())
+            assert(byId.tank.enabled == false and byId.flank.enabled == false)
+            assert(byId.tank.caption:GetText():find("n/a", 1, true), byId.tank.caption:GetText())
+            assert(byId.engage.enabled, "engage greyed out for a priest")
+            -- options and hunt are class-independent and stay usable
+            assert(byId.mail.enabled and byId.hunt.enabled)
             G.Toggle()
         """)
         print("PASS  two cards paint from payloads; all 12 chip commands exact; no popup opened")
