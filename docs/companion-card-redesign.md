@@ -169,6 +169,10 @@ The Role chip now opens a short list under the card:
   companion is on - but greyed, reading "not a Priest role - the server refuses it", and not sendable
 - the header says "Applies when it is out of combat", so the wait is expected rather than read as
   a broken click
+- each row is a plain `Button` with its own label, not a `UIPanelButtonTemplate`: inside the popup
+  the template's centred label did not draw at all, so the list came up as an empty box the right
+  height with a header and nothing under it. Rows draw the way the chips do - own font string,
+  left-justified, 2px mark on the left for the role the companion is on
 - the list is parented to `UIParent` at `TOOLTIP` strata, not to the card: a child of the card was
   drawn *underneath* the chips beside it, so a click on a row landed on the chip behind and the
   list stayed open. A full-screen click catcher sits under it and closes it on any click outside -

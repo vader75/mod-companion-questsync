@@ -3,4 +3,4 @@
 -- client saw at login; a .lua file is re-read every time.
 local addonName, G = ...
 
-G.BUILD = "2.24.0"
+G.BUILD = "2.25.0"

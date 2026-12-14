@@ -486,26 +486,31 @@ local function OpenRoleMenu(card)
             button.sendRole = fits and role or ""
             local hint = ROLE_HINTS[role] and ("  " .. COL_MUTED .. ROLE_HINTS[role] .. COL_RESET) or ""
             if not fits then
-                button:SetText(role .. "  " .. COL_MUTED .. "not a " .. (G.ClassName(companion.classId) or "class")
+                button.label:SetText(role .. "  " .. COL_MUTED .. "not a " .. (G.ClassName(companion.classId) or "class")
                     .. " role - the server refuses it" .. COL_RESET)
-                button:Disable()
-                button:UnlockHighlight()
+                button.label:SetTextColor(0.55, 0.55, 0.55)
+                button.mark:SetTexture(1, 1, 1, 0)
+                button:EnableMouse(false)
+                button.enabled = false
             else
-                if role == current then
-                    button:SetText("|cff20ff20" .. role .. "|r" .. hint .. COL_MUTED .. " - current" .. COL_RESET)
-                    button:LockHighlight()
-                else
-                    button:SetText(role .. hint)
-                    button:UnlockHighlight()
-                end
-                button:Enable()
+                button.label:SetText(role .. hint .. (role == current and (COL_MUTED .. " - current" .. COL_RESET) or ""))
+                button.label:SetTextColor(role == current and 0.35 or 0.88, role == current and 1 or 0.88,
+                                          role == current and 0.35 or 0.90)
+                button.mark:SetTexture(1, 1, 1, role == current and 0.55 or 0)
+                button:EnableMouse(true)
+                button.enabled = true
             end
             button:Show()
         else
             button:Hide()
         end
     end
-    card.roleMenu:SetHeight(26 + #list * 22)
+    if #list == 0 then
+        CloseRoleMenu(card)
+        G.OnServerMessage("no roles to offer yet - the card is still loading")
+        return
+    end
+    card.roleMenu:SetHeight(28 + #list * 21)
     card.roleMenu:ClearAllPoints()
     local anchor = card.roleChip or card
     card.roleMenu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
@@ -980,9 +985,34 @@ local function CreateCard()
     card.roleMenu.title = card.roleMenu:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     card.roleMenu.title:SetPoint("TOPLEFT", 8, -6)
     card.roleMenu.title:SetText(COL_MUTED .. "Applies when it is out of combat" .. COL_RESET)
+    -- Built by hand rather than from UIPanelButtonTemplate: the template's own text is centred and
+    -- width-clipped, and inside this popup its label did not draw at all - an empty box the height of
+    -- the list. A plain button with its own label and a highlight strip renders like the chips do.
     card.roleMenu.rows = {}
     for i = 1, 6 do
-        local button = Button(card.roleMenu, "", 234, function(self)
+        local row = CreateFrame("Button", nil, card.roleMenu)
+        row:SetSize(234, 20)
+        row:SetPoint("TOPLEFT", 8, -22 - (i - 1) * 21)
+        row:SetFrameLevel(card.roleMenu:GetFrameLevel() + 2)
+
+        row.highlight = row:CreateTexture(nil, "HIGHLIGHT")
+        row.highlight:SetAllPoints()
+        row.highlight:SetTexture(1, 1, 1, 0.10)
+
+        row.mark = row:CreateTexture(nil, "ARTWORK")
+        row.mark:SetPoint("TOPLEFT", 0, 0)
+        row.mark:SetPoint("BOTTOMLEFT", 0, 0)
+        row.mark:SetWidth(2)
+        row.mark:SetTexture(1, 1, 1, 0.0)      -- shown only for the role the companion is on
+
+        row.label = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        row.label:SetPoint("LEFT", 8, 0)
+        row.label:SetWidth(218)
+        row.label:SetHeight(14)
+        row.label:SetJustifyH("LEFT")
+        row.label:SetTextColor(0.88, 0.88, 0.90)
+
+        row:SetScript("OnClick", function(self)
             local chosen = self.sendRole
             CloseRoleMenu(card)
             if not (type(chosen) == "string" and chosen ~= "" and card.companion) then return end
@@ -993,8 +1023,11 @@ local function CreateCard()
                 G.OnServerMessage("asked for " .. chosen .. " - a role settles out of combat")
             end
         end)
-        button:SetPoint("TOPLEFT", 6, -20 - (i - 1) * 22)
-        card.roleMenu.rows[i] = button
+        row:SetScript("OnEnter", function(self) self.label:SetTextColor(1, 1, 1) end)
+        row:SetScript("OnLeave", function(self)
+            self.label:SetTextColor(0.88, 0.88, 0.90)
+        end)
+        card.roleMenu.rows[i] = row
     end
     card.roleMenu:Hide()
 

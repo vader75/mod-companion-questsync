@@ -380,6 +380,10 @@ def main() -> int:
             end
             assert(offered.healer and offered.dps and offered.support and offered.auto,
                    "the priest's list is incomplete")
+            for _, row in ipairs({ offered.auto, offered.healer, offered.dps, offered.support }) do
+                local text = row.label and row.label:GetText() or ""
+                assert(text ~= "", "a row drew no text - the list would show as an empty box")
+            end
             assert(offered.healer.enabled and offered.healer.sendRole == "healer", "healer is not offerable")
             -- the stored role a priest cannot carry is shown, greyed, and cannot be sent
             assert(offered.tank, "the stored role must still be visible")

@@ -257,8 +257,10 @@ class AddonContract(unittest.TestCase):
         # the class cannot carry is shown greyed with the reason, never offered
         self.assertIn("for _, role in ipairs(RolesFor(companion)) do", UI)
         self.assertIn('button.sendRole = fits and role or ""', UI)
-        self.assertIn('button:SetText(role .. "  " .. COL_MUTED .. "not a "', UI)
-        self.assertIn("button:Disable()", UI)
+        self.assertIn('button.label:SetText(role .. "  " .. COL_MUTED .. "not a "', UI)
+        # greyed by dropping its mouse, not by Disable(): the row draws its own label, so an
+        # unfit row must not be clickable at all
+        self.assertIn("button:EnableMouse(false)", UI)
 
     def test_a_stored_role_the_class_cannot_carry_is_flagged_not_hidden(self):
         # the value stays (it is what the companion is on); the sentence under the rows says why
