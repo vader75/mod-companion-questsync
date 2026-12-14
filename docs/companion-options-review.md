@@ -133,3 +133,33 @@ payload:
 
 Everything else on the candidate list can wait for its own migration; nothing here requires a
 conf key to be removed, and every control defaults to the realm's value.
+
+## What was built
+
+The review proposed three columns; two were enough, because a base-4 pack holds hand-in's four
+states as well as the tri-states, and formation stayed a string:
+
+| Column | Holds |
+| --- | --- |
+| `formation VARCHAR(8) NOT NULL DEFAULT ''` | `''` follows the party preset, otherwise one of the seven |
+| `options SMALLINT UNSIGNED NOT NULL DEFAULT 0` | five base-4 digits at 1, 4, 16, 64 and 256 |
+
+Digit `0` is "inherit the realm", otherwise the conf's own value + 1 - so a companion can always
+reproduce exactly what the realm says. That is what lets the card name a Default rather than
+assume one: the line carries the realm's row beside the digits,
+`Options realm=2,1,1,1,0|Vorrin=0,0,3,0,1,loose`.
+
+Shipped: [sql/companion-options.sql](../sql/companion-options.sql), `src/CompanionOptions.inc`
+(store, effective getters, payload, inspect summary), the call sites that used to read `g_cfg`
+directly - the distance preset, hand-in's two gates, the three whisper gates, quiet craft, both
+auto-trade gates and mail home - plus `.companionsync options`, the **Options** flyout on the card
+with a hover explanation per row, and the payload case in `tests/lua_sandbox.py`.
+
+Two things the review got wrong, settled by the code:
+
+- **One pack, not three columns.** Base 3 could not hold hand-in's `0-2` *and* inherit; base 4
+  holds both ranges, so the second migration was never needed.
+- **The getters need a memo.** They sit inside the quest loop, so the custody row is read once
+  per 30 seconds per companion, and every write through this module clears the entry. A row
+  edited by hand in the database waits out that window; nothing the addon does can.
+

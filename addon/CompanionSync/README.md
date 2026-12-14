@@ -31,6 +31,15 @@ same name when the roster refreshes. The window stays compact even with four com
   **Guard Flanks** skips an optional rear flank near an idle hostile outdoors.
   **Default** inherits the realm policy. Settings update after the server confirms
   them; **Unavailable** means the server build or preference migration is missing.
+- **Options:** one button per card, opening six rows that belong to that companion alone -
+  **Whispers**, **Hand-in**, **Quiet craft**, **Town trades**, **Mail home** and **Formation**.
+  Each row shows its current answer, and a row that inherits says so and names the realm's
+  value beside it (`Whispers: Default  realm Every refusal`), so the panel never guesses what
+  **Default** means. A click steps to the next value; the row is repainted from the server's
+  own reply rather than from the click, so a value that failed to store shows what is really in
+  force. Hovering a row explains what it changes, what it is now and what a click will do. The
+  button reads **Options ·2** when two answers differ from the realm. Without the server's
+  options migration the button is disabled instead of offering controls that do nothing.
 - **Supplies:** use **Collect delivery** for the usual curated handoff, or click
   **Choose supply** for a specific item. **In bags** shows the amount they can
   spare; **Can craft** means they know a supported recipe and can run it - carried
@@ -137,6 +146,18 @@ that has not reached them yet says whether it is the level or the setting.
 
 The system line `Delivery receipts 1` enables delivery progress and receipts. It
 is independent of `Sync capabilities 1`, which covers snapshots and heartbeat.
+
+The Options panel reads one line, which always carries the realm's own values first:
+
+    Options realm=2,1,1,1,0|Vorrin=0,0,3,0,1,loose|Bess=0,0,0,0,0,-
+
+`realm=` is the config's whispers, hand-in, quiet-craft, town-trades and mail answers, in
+that order; every companion row is the same five digits as stored (0 means "inherit", so the
+realm row is what resolves it) followed by its formation preset, or `-` for "follows the party
+preset". That is why a row can say **Default - the realm runs Every refusal** without guessing,
+and why a stored 0 and a value that happens to equal the realm look different on the card.
+`Options unavailable` replaces the line when the server has no options migration: the button
+is then disabled rather than silently writing nowhere.
 
 ## Why a separate addon
 
