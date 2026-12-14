@@ -21,8 +21,8 @@ on every chip:
 
 Under the two rows sits the signpost, at most two lines:
 
-- `One click fixes: Role - no tank tree for a Priest.` - a chip that works but is in the wrong
-  state for this companion.
+- `Worth knowing: Role - no tank tree for a Priest.` - a chip that works but is in the wrong
+  state for this companion, or carries a caveat (a role below level 10 is behaviour only).
 - `Not for this companion: Tank First, Guard Flanks - melee only; Gap Closers - a warrior's
   Charge only.` - chips this class can never use, **grouped by reason**, so three dead levers cost
   one clause, not three flags.
@@ -89,6 +89,7 @@ Row two, **HOW IT BEHAVES**:
 | Role | the `Roles` line | `waiting for the roles line` |
 | Role | five seconds since the last change | `the last change is settling` |
 | Role | the class's ladder | `no tank tree for a Priest` (advisory - one click fixes it) |
+| Role | `CompanionQuestSync.SpecMinLevel` (10) | `behaviour only - the Holy tree needs level 10` - the role applies, the tree does not |
 | Hunt | the `Hunt` line | `waiting for the hunt line` |
 | Reach | the `Hunt` line **and Hunt not being off** - a radius only shapes a hunt | `hunt is off` |
 | Hand-in, Mail, Craft, Whispers, Formation | the `Options` line (`sql/companion-options.sql`) | `no options migration` |

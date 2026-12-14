@@ -507,7 +507,15 @@ local function OrderState(card, id)
         -- is nil and nil or text is text. That mistake flagged a valid role as n/a on every card.
         local why
         if not RoleFitsClass(companion, current) then
-            why = "no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class") 
+            why = "no " .. current .. " tree for a " .. (G.ClassName(companion.classId) or "class")
+        else
+            -- A role below the server's talent gate is behaviour only: the strategies change, the
+            -- tree does not. The Specs line says so ("!low"), and the card says it in words -
+            -- otherwise "I set healer and the tree never moved" looks like a refusal.
+            local spec = G.Specs and G.Specs[name]
+            if spec and spec.low then
+                why = "behaviour only - the " .. (spec.want or "talent") .. " tree needs level " .. (spec.min or 10)
+            end
         end
         return current, false, nil, nextRole, true, current, why, true
     elseif id == "engage" then
@@ -985,7 +993,7 @@ UpdateChips = function(card)
         elseif card.rowsStale then
             parts[#parts + 1] = "Showing the last answer the server sent - press Refresh to ask again."
         end
-        if advise ~= "" then parts[#parts + 1] = "One click fixes: " .. advise .. "." end
+        if advise ~= "" then parts[#parts + 1] = "Worth knowing: " .. advise .. "." end
         if cannot ~= "" then parts[#parts + 1] = "Not for this companion: " .. cannot .. "." end
         if waiting ~= "" then parts[#parts + 1] = "Waiting on the server: " .. waiting .. "." end
         card.whyText:SetText(COL_MUTED .. table.concat(parts, "  ") .. COL_RESET)

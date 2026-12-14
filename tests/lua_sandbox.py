@@ -319,7 +319,7 @@ def main() -> int:
             assert(byId.role.caption:GetText() == "Role", byId.role.caption:GetText())
             local why = card2.whyText:GetText()
             -- an unfit role is an advisory, not a refusal: it is fixable in one click
-            assert(why:find("One click fixes: Role - no tank tree for a Priest", 1, true), why)
+            assert(why:find("Worth knowing: Role - no tank tree for a Priest", 1, true), why)
 
             -- and a role the class CAN carry must produce no sentence at all. `fits and nil or text`
             -- always yields text in Lua, which is how every valid role got flagged n/a in 2.15.0.
@@ -362,6 +362,14 @@ def main() -> int:
             assert(byId.engage.enabled, "engage greyed out for a priest")
             -- options and hunt are class-independent and stay usable
             assert(byId.mail.enabled and byId.hunt.enabled)
+
+            -- a role below the talent gate is behaviour only, and the card must say that rather
+            -- than let a player read "nothing happened" as a refusal
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Specs Vesna=Shadow>Holy@10!low")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Vesna=healer")
+            G.Refresh()
+            assert(card2.whyText:GetText():find("behaviour only - the Holy tree needs level 10", 1, true),
+                   card2.whyText:GetText())
             G.Toggle()
         """)
         print("PASS  two cards paint from payloads; all 12 chip commands exact; no popup opened")
