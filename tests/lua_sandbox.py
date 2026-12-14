@@ -137,19 +137,29 @@ def main() -> int:
             assert(tactics.Invalid == nil)
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics Angren=000")
             assert(G_SHARED.CombatTactics.Bryn == nil and G_SHARED.CombatTactics.Angren.tank == 0)
+            -- the realm row leads the line: words, because the realm's gap answer has a state
+            -- ("Free" - charge left alone) that no companion digit expresses
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics realm=On,Off,Free|Angren=000|Bryn=012")
+            local realm = G_SHARED.CombatTacticsRealm
+            assert(realm.tank == "On" and realm.gap == "Off" and realm.flank == "Free")
+            assert(G_SHARED.CombatTactics.Bryn.gap == 1)
+            -- an older server sends no realm row at all: the card falls back, it does not guess
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics Angren=012")
+            assert(G_SHARED.CombatTacticsRealm == nil and G_SHARED.CombatTactics.Angren.flank == 2)
         ''')
         print("PASS  server-confirmed combat tactics payloads applied")
         # The hunt line carries the mode, the reach that applies and the stored value, so a
         # card can say "Default" and "Realm" instead of inventing numbers it did not receive.
         lua.execute("""
             local event = CORE_SYSTEM_EVENT
-            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt Angren=2,25,25|Bryn=0,30,0")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt realm=On,40|Angren=2,25,25|Bryn=0,40,0")
             local hunt = G_SHARED.QuestHunt
             assert(hunt.Angren.mode == 2 and hunt.Angren.reach == 25 and hunt.Angren.stored == 25)
-            assert(hunt.Bryn.mode == 0 and hunt.Bryn.reach == 30 and hunt.Bryn.stored == 0)
+            assert(hunt.Bryn.mode == 0 and hunt.Bryn.reach == 40 and hunt.Bryn.stored == 0)
+            assert(G_SHARED.QuestHuntRealm.mode == "On" and G_SHARED.QuestHuntRealm.reach == 40)
             assert(G_SHARED.QuestHuntAvailable == true)
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt none")
-            assert(next(G_SHARED.QuestHunt) == nil)
+            assert(next(G_SHARED.QuestHunt) == nil and G_SHARED.QuestHuntRealm == nil)
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt unavailable")
             assert(next(G_SHARED.QuestHunt) == nil and G_SHARED.QuestHuntAvailable == false)
         """)
@@ -205,8 +215,8 @@ def main() -> int:
             local G = G_SHARED
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Comp sync 2: Angren,1,1,32,4,og,110|Bryn,9,2,32,2,o,105")
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Angren=tank/joined|Bryn=healer/auto")
-            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics Angren=201|Bryn=012")
-            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt Angren=2,25,25|Bryn=0,30,0")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Tactics realm=Off,Off,Free|Angren=201|Bryn=012")
+            event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Hunt realm=On,30|Angren=2,25,25|Bryn=0,30,0")
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Options realm=2,1,1,1,0|Angren=0,0,2,0,1,loose|Bryn=0,0,0,1,0,-")
             G.Toggle()
             G.Refresh()

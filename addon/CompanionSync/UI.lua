@@ -462,20 +462,22 @@ local ORDER_ABOUT = {
     flank = "Skip circling behind a target outdoors if a nearby idle enemy might join the fight.",
 }
 
---- What a row is doing right now. Returns label, inherited, realm text, next label, available.
---- Every value here comes from the last protocol line the server sent, never from the click.
+--- What a row is doing right now: the answer, whether it inherits, the realm's own value when it
+--- does, what a click will pick, whether it can be used, and - the one the chips show - what this
+--- companion will actually do. Every value here comes from the last protocol line the server sent,
+--- never from the click.
 local function OrderState(card, id)
     local companion = card.companion
     local name = companion and companion.name
-    if not name then return "Unavailable", false, nil, nil, false end
+    if not name then return "Unavailable", false, nil, nil, false, nil end
 
     local option = OptionRowFor(id)
     if option then
-        if G.OptionsAvailable == false then return "Unavailable", false, nil, nil, false end
+        if G.OptionsAvailable == false then return "Unavailable", false, nil, nil, false, nil end
         local value, inherited = G.OptionState(name, option)
-        return G.OptionLabel(option, value), inherited,
-            inherited and G.OptionRealmLabel(option) or nil,
-            G.OptionNext(option, name).label, true
+        local label = G.OptionLabel(option, value)
+        local realm = inherited and G.OptionRealmLabel(option) or nil
+        return label, inherited, realm, G.OptionNext(option, name).label, true, realm or label
     end
 
     if id == "role" then
@@ -483,32 +485,40 @@ local function OrderState(card, id)
         local pending = type(card.rolePending) == "string" and card.rolePending or nil
         local text = pending and (current .. " > " .. pending) or current
         if G.RoleNotes and G.RoleNotes[name] then text = text .. " !" end
-        return text, false, nil, "Pick " .. NextInOrder(ROLE_ORDER, pending or current), G.Roles ~= nil
+        return text, false, nil, "Pick " .. NextInOrder(ROLE_ORDER, pending or current), G.Roles ~= nil, text
     elseif id == "engage" then
         local policy = (G.Engage and G.Engage[name]) or "auto"
-        return policy, false, nil, NextInOrder(ENGAGE_ORDER, policy), G.Roles ~= nil
+        return policy, false, nil, NextInOrder(ENGAGE_ORDER, policy), G.Roles ~= nil, policy
     elseif id == "hunt" then
         local hunt = G.QuestHunt and G.QuestHunt[name]
-        if not hunt then return "Unavailable", false, nil, nil, false end
+        if not hunt then return "Unavailable", false, nil, nil, false, nil end
+        local realm = G.QuestHuntRealm and G.QuestHuntRealm.mode or nil
         local text = hunt.mode == 1 and "Off" or hunt.mode == 2 and "On" or "Default"
-        return text, hunt.mode == 0, nil,
-            hunt.mode == 0 and "On" or hunt.mode == 1 and "Default" or "Off", true
+        return text, hunt.mode == 0, hunt.mode == 0 and realm or nil,
+            hunt.mode == 0 and "On" or hunt.mode == 1 and "Default" or "Off", true,
+            (hunt.mode == 0 and realm) or text
     elseif id == "reach" then
         local hunt = G.QuestHunt and G.QuestHunt[name]
-        if not hunt then return "Unavailable", false, nil, nil, false end
+        if not hunt then return "Unavailable", false, nil, nil, false, nil end
         local stored = hunt.stored or 0
+        local realmYards = G.QuestHuntRealm and G.QuestHuntRealm.reach
+        local realm = realmYards and (realmYards .. "y") or nil
         local nextReach = 0
         for _, rung in ipairs(HUNT_REACHES) do
             if rung > stored then nextReach = rung break end
         end
-        return (stored == 0 and "Realm" or (stored .. "y")), stored == 0, nil,
-            (nextReach == 0 and "Realm" or (nextReach .. "y")), true
+        return (stored == 0 and "Realm" or (stored .. "y")), stored == 0, stored == 0 and realm or nil,
+            (nextReach == 0 and "Realm" or (nextReach .. "y")), true,
+            (stored == 0 and realm) or (stored .. "y")
     end
 
     local tactics = G.CombatTactics and G.CombatTactics[name]
     local label = TacticLabel(tactics, id)
-    if not label then return "Unavailable", false, nil, nil, false end
-    return label, label == "Default", nil, label == "Default" and "Off" or label == "Off" and (id == "gap" and "When safe" or "On") or "Default", true
+    if not label then return "Unavailable", false, nil, nil, false, nil end
+    local inherited = label == "Default"
+    local realm = inherited and G.CombatTacticsRealm and G.CombatTacticsRealm[id] or nil
+    local nextLabel = label == "Default" and "Off" or label == "Off" and (id == "gap" and "When safe" or "On") or "Default"
+    return label, inherited, realm, nextLabel, true, (inherited and realm) or label
 end
 
 --- One click, one row. Anything that needs two steps (the role) stages here and is applied by the
@@ -962,8 +972,8 @@ UpdateChips = function(card)
 
     for _, chip in ipairs(card.chips) do
         chip.companion = companion
-        local value, inherited, _, _, available = OrderState(card, chip.rowId)
-        chip:SetText(chip.rowLabel .. "   " .. value)
+        local value, inherited, _, _, available, effective = OrderState(card, chip.rowId)
+        chip:SetText(chip.rowLabel .. "   " .. (effective or value))
 
         local text = chip:GetFontString()
         if not available or card.ordersFrozen then

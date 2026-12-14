@@ -149,6 +149,17 @@ class QuestHuntSurface(unittest.TestCase):
         self.assertIn('local text = hunt.mode == 1 and "Off" or hunt.mode == 2 and "On" or "Default"', UI)
         self.assertIn('return (stored == 0 and "Realm" or (stored .. "y"))', UI)
 
+    def test_the_line_carries_the_realm_mode_and_reach(self):
+        # "Hunt: Default" and "Hunt reach: Realm" would otherwise be two words with nothing behind
+        # them; the realm's own mode and reach lead the line so the panel can name them.
+        hunt = (ROOT / 'src/QuestHunt.inc').read_text(encoding='utf-8')
+        self.assertIn('"Hunt realm={},{}|{}"', hunt)
+        self.assertIn('g_cfg.questHunt ? "On" : "Off", uint32(g_cfg.questHuntRadius)', hunt)
+        self.assertIn('pair:match("^realm=([%a]+),(%d+)$")', CORE)
+        self.assertIn('G.QuestHunt, G.QuestHuntRealm = {}, nil', CORE)
+        self.assertIn('G.QuestHuntRealm and G.QuestHuntRealm.mode', UI)
+        self.assertIn('G.QuestHuntRealm and G.QuestHuntRealm.reach', UI)
+
     def test_addon_parses_the_hunt_line(self):
         self.assertIn('text:match("^Hunt (.*)$")', CORE)
         self.assertIn("G.QuestHunt[name] = { mode = tonumber(mode), reach = tonumber(reach), stored = tonumber(stored) }", CORE)

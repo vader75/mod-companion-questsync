@@ -30,11 +30,13 @@ same name when the roster refreshes. The window stays compact even with four com
   companion will do right now, and clicking it opens the orders panel at that row - so no setting
   is a switch you cannot also read. The first row is what it should do (**Role**, **Hunt**,
   **Hand-in**, **Mail**); the second is how it behaves (**Engage**, **Whispers**, **Formation**,
-  **Craft**). A grey chip inherits the realm's answer; gold means the companion's own.
+  **Craft**). A chip always prints what the companion will actually do - the realm's own value when
+  it inherits, in grey - and gold means the answer is this companion's own.
 - **All orders** opens the full panel: thirteen answers in three groups - what it should do, how
   it behaves and how it fights. Each row shows the answer in force, and an inheriting row names
-  the realm's value beside it (`Whispers: Default  realm Every refusal`), so the panel never
-  guesses what **Default** means. A click steps to the next value, and the row is repainted from
+  the realm's value beside it (`Whispers: Default  realm Every refusal`). Every one of the
+  thirteen rows does this - the six options, hunt and its reach, and the three combat tactics - so
+  **Default** is never a word with nothing behind it. A click steps to the next value, and the row is repainted from
   the server's own reply rather than from the click, so a value that failed to store shows what is
   really in force. Hovering explains what a row changes, what it is now and what a click will do.
   The chip counts the companion's own answers (**All orders ·2**). Without the server's options
@@ -158,17 +160,22 @@ that has not reached them yet says whether it is the level or the setting.
 The system line `Delivery receipts 1` enables delivery progress and receipts. It
 is independent of `Sync capabilities 1`, which covers snapshots and heartbeat.
 
-The orders panel reads one line, which always carries the realm's own values first:
+The orders panel reads three lines, each carrying the realm's own values first:
 
     Options realm=2,1,1,1,0|Vorrin=0,0,3,0,1,loose|Bess=0,0,0,0,0,-
+    Tactics realm=On,Off,Off|Vorrin=201|Bess=000
+    Hunt realm=On,30|Vorrin=2,25,25|Bess=0,30,0
 
-`realm=` is the config's whispers, hand-in, quiet-craft, town-trades and mail answers, in
-that order; every companion row is the same five digits as stored (0 means "inherit", so the
-realm row is what resolves it) followed by its formation preset, or `-` for "follows the party
-preset". That is why a row can say **Default - the realm runs Every refusal** without guessing,
-and why a stored 0 and a value that happens to equal the realm look different on the card.
-`Options unavailable` replaces the line when the server has no options migration: the button
-is then disabled rather than silently writing nowhere.
+`realm=` is the config's own answer, in the order the rows appear; every companion row is what
+is stored (0 means "inherit", so the realm row is what resolves it). For the options line that
+is the whispers, hand-in, quiet-craft, town-trades and mail digits followed by its formation
+preset, or `-` for "follows the party preset". The tactics realm row is words rather than
+digits because the realm's gap answer has a fourth state - charge left alone when
+`SuppressGapClosers` is off - that no companion digit expresses; the hunt realm row is the mode
+word and the reach in yards. That is why any row can say **Default - the realm runs Every
+refusal** without guessing, and why a stored 0 and a value that happens to equal the realm look
+different on the card. `Options unavailable` replaces the options line when the server has no
+options migration: those rows are then disabled rather than silently writing nowhere.
 
 ## Why a separate addon
 

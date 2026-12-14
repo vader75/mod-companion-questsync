@@ -135,7 +135,7 @@ namespace
         }
 
         auto rules = QuestHuntForOwner(ownerGuid);
-        std::string payload;
+        std::string rows;
         for (uint32 guid : bots)
         {
             std::string const name = CompanionNameFor(guid);
@@ -144,12 +144,21 @@ namespace
 
             HuntRule const rule = rules.count(guid) ? rules.at(guid) : HuntRule{};
 
-            if (!payload.empty())
-                payload += '|';
-            payload += fmt::format("{}={},{},{}", name, uint32(rule.mode), HuntReach(rule), rule.radius);
+            if (!rows.empty())
+                rows += '|';
+            rows += fmt::format("{}={},{},{}", name, uint32(rule.mode), HuntReach(rule), rule.radius);
         }
 
-        SendProtocolLine(owner, "Hunt " + (payload.empty() ? "none" : payload));
+        if (rows.empty())
+        {
+            SendProtocolLine(owner, "Hunt none");
+            return;
+        }
+
+        // The realm row travels beside the companions' own: a card that shows "Default" and
+        // "Realm" has to be able to say what the realm actually chose.
+        SendProtocolLine(owner, fmt::format("Hunt realm={},{}|{}",
+            g_cfg.questHunt ? "On" : "Off", uint32(g_cfg.questHuntRadius), rows));
     }
 
     /// A companion's live hunt, so the engagement policy does not smother it a tick later.

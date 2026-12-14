@@ -613,8 +613,15 @@ listener:SetScript("OnEvent", function(_, event, message)
     end
     local tactics = text:match("^Tactics (.*)$")
     if tactics then
-        G.CombatTactics = {}
+        -- realm=On,Off,Off|Name=201: the first pair is the realm's own answer, spelled out so a row
+        -- that inherits can name it instead of guessing. Words, not digits: the realm's gap answer
+        -- has a fourth state (charge left alone) that no companion digit expresses.
+        G.CombatTactics, G.CombatTacticsRealm = {}, nil
         for pair in tactics:gmatch("[^|]+") do
+            local realmTank, realmGap, realmFlank = pair:match("^realm=([%a]+),([%a]+),([%a]+)$")
+            if realmTank then
+                G.CombatTacticsRealm = { tank = realmTank, gap = realmGap, flank = realmFlank }
+            end
             local name, tank, gap, flank = pair:match("^([^=]+)=([012])([012])([012])$")
             if name then
                 G.CombatTactics[name] = { tank = tonumber(tank), gap = tonumber(gap), flank = tonumber(flank) }
@@ -628,9 +635,15 @@ listener:SetScript("OnEvent", function(_, event, message)
     if hunt then
         -- name=mode,reach,stored: mode 0 inherits the realm setting, 1 off, 2 on; reach is the
         -- yards that apply, stored is what the server holds (0 = the realm reach).
-        G.QuestHunt = {}
+        -- realm=On,30|Name=2,25,25: the realm's own mode and reach lead the line, so a card that
+        -- shows Default or Realm can say which answer it is inheriting.
+        G.QuestHunt, G.QuestHuntRealm = {}, nil
         if hunt ~= "none" and hunt ~= "unavailable" then
             for pair in hunt:gmatch("[^|]+") do
+                local realmMode, realmReach = pair:match("^realm=([%a]+),(%d+)$")
+                if realmMode then
+                    G.QuestHuntRealm = { mode = realmMode, reach = tonumber(realmReach) }
+                end
                 local name, mode, reach, stored = pair:match("^([^=]+)=(%d+),(%d+),(%d+)$")
                 if name then
                     G.QuestHunt[name] = { mode = tonumber(mode), reach = tonumber(reach), stored = tonumber(stored) }

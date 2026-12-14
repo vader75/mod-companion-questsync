@@ -39,11 +39,25 @@ value is named beside it, gold/white = this companion's own answer, dimmed = not
 | `lua_sandbox.py` | Two live cards paint twice over from payloads alone - chips, badge, dots, panel |
 | `test_companion_layout.py` | Reorder the roster, click `⋯` then `Train`, and the command still names the selected companion |
 
-## Not done
+## Uniform, to the last row
 
-- The chips do not print `·realm` after an inherited value: at 100-170px the longest values
-  (`Hand-in: Anywhere`) already fill the chip. Inheritance is carried by colour and named in the
-  panel and tooltip. Widening the card is the alternative, and it is not worth 40px.
-- `Tank First` / `Gap Closers` / `Guard Flanks` inherit the realm's conf, but their payload still
-  carries no realm row, so their panel rows read `Default` without naming what the realm runs. Hunt
-  has the same gap. Adding `realm=` to those two lines is the follow-up that would close it.
+2.13.0 first left two asymmetries. Both are closed in the same release:
+
+| Gap | Closed by |
+| --- | --- |
+| `Tank First`, `Gap Closers`, `Guard Flanks` and the two hunt rows could say **Default** without naming what the realm runs - their payload carried no realm row | The `Tactics` line now leads with `realm=On,Off,Off` and the `Hunt` line with `realm=On,30`, so all thirteen rows name the realm when they inherit |
+| The chips printed the word **Default**, which reads as "no answer" | A chip prints what the companion will actually do - the realm's own value when it inherits, in grey - while the panel keeps the answer itself and names the realm beside it |
+
+Words, not digits, in the two new realm rows: the realm's gap answer has a fourth state - charge
+left alone, when `SuppressGapClosers` is off - that no companion digit expresses. An older server
+sends no realm row and the card falls back to the bare word rather than inventing one.
+
+## What the card says, in one place
+
+| Row | Inherited shows | Named realm |
+| --- | --- | --- |
+| Role | `auto` | - |
+| Hunt / Hunt reach | `Default` / `Realm` | `On`/`Off`, `30y` |
+| Hand-in, Mail, Whispers, Craft, Trades, Formation | `Default` | the realm's value for that key |
+| Engage | `auto` | - |
+| Tank First, Gap Closers, Guard Flanks | `Default` | `On`/`Off`, `Off`/`Free`/`When safe` |

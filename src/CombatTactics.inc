@@ -72,19 +72,32 @@ namespace
             return;
         }
         auto choices = CombatTacticsForOwner(ownerGuid);
-        std::string payload;
+        std::string rows;
         for (uint32 guid : bots)
         {
             std::string const name = CompanionNameFor(guid);
             if (name.empty() || name.find_first_of("|=") != std::string::npos)
                 continue;
             uint8 const packed = choices.count(guid) ? choices.at(guid) : 0;
-            if (!payload.empty())
-                payload += '|';
-            payload += fmt::format("{}={}{}{}", name, uint8(TacticAt(packed, 1)), uint8(TacticAt(packed, 3)),
-                                   uint8(TacticAt(packed, 9)));
+            if (!rows.empty())
+                rows += '|';
+            rows += fmt::format("{}={}{}{}", name, uint8(TacticAt(packed, 1)), uint8(TacticAt(packed, 3)),
+                                uint8(TacticAt(packed, 9)));
         }
-        SendProtocolLine(owner, "Tactics " + (payload.empty() ? "none" : payload));
+        if (rows.empty())
+        {
+            SendProtocolLine(owner, "Tactics none");
+            return;
+        }
+        // The realm's own answer, spelled out beside the digits: a row that inherits says "Default"
+        // and has to name what that means, exactly like the per-companion options row does. Words,
+        // not digits, because the realm's gap answer has a fourth state - charge left alone - that
+        // no companion digit expresses.
+        SendProtocolLine(owner, fmt::format("Tactics realm={},{},{}|{}",
+            g_cfg.tankFirst ? "On" : "Off",
+            g_cfg.suppressGapClosers ? "Off" : "Free",
+            g_cfg.guardFlankAggro ? "On" : "Off",
+            rows));
     }
 
     bool FlankRisksPull(Player* bot)
