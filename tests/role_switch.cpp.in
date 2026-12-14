@@ -10,6 +10,7 @@
 using uint8 = uint8_t;
 using uint32 = uint32_t;
 constexpr int CLASS_DRUID=11, CLASS_DEATH_KNIGHT=6;
+uint32 constexpr kRoleStrategyRetrySeconds = 3, kRoleStrategySettleSeconds = 15, kRoleStrategyAttempts = 3;
 struct ObjectGuid {
     uint32 id = 0;
     bool IsEmpty() const { return id == 0; }
@@ -20,7 +21,13 @@ struct ObjectGuid {
 using RoleHands = std::array<ObjectGuid, 2>;
 using RoleTalents = std::map<uint32, uint8>;
 struct SavedRoleLoadout { RoleHands hands; RoleTalents talents; };
-struct RoleSwitchState { uint32 ownerGuid; std::string pending; std::map<std::string, SavedRoleLoadout> saved; };
+struct RoleSwitchState {
+    uint32 ownerGuid = 0;
+    std::string pending;
+    std::map<std::string, SavedRoleLoadout> saved;
+    uint32 strategyMisses = 0, waitFrom = 0, nextTryAt = 0;
+    bool engineRebuilt = false;
+};
 std::map<uint32, RoleSwitchState> g_roleSwitches;
 std::map<uint32, std::set<int>> g_staleGear;
 struct AppliedEdit { std::string name; int state; bool added; };
@@ -48,8 +55,12 @@ struct PlayerbotAI {
             names.push_back(name == "tank" ? tankAlias : name);
         }
     }
+    int resetCalls = 0;
     void ResetStrategies() { strategies = {}; }
+    void SelectiveResetStrategies(BotState state) { ++resetCalls; strategies[state] = {}; }
 };
+uint32 g_fakeNow = 1600000000;
+#define time(ignored) g_fakeNow
 constexpr int INVENTORY_SLOT_BAG_0=0, EQUIPMENT_SLOT_MAINHAND=0, EQUIPMENT_SLOT_OFFHAND=1;
 constexpr int ITEM_CLASS_WEAPON=1, INVTYPE_2HWEAPON=2;
 struct Item {
@@ -92,12 +103,14 @@ struct Player {
     void DestroyItem(int,int,bool) { assert(false); }
 };
 std::string applied;
-int writes, confirms, refusals, publishes;
+int writes, confirms, refusals, publishes, retryNotes;
 bool custody=true, failStore=false, failStrategy=false;
 struct ChatHandler {
     ChatHandler(Player*) {}
     template<class... Args> void PSendSysMessage(std::string const& fmt, Args...) {
-        if (fmt.find("is now") != std::string::npos) ++confirms; else ++refusals;
+        if (fmt.find("trying once more") != std::string::npos) ++retryNotes;
+        else if (fmt.find("is now") != std::string::npos) ++confirms;
+        else ++refusals;
     }
 };
 #define LOG_ERROR(...) ((void)0)
@@ -135,12 +148,18 @@ struct PlayerbotFactory {
     Player* p;
     PlayerbotFactory(Player* bot, uint32) : p(bot) {}
     void InitTalentsTree(bool, bool, bool, int want) { p->talents={{uint32(want+100),3}}; p->free=0; }
+    static void InitTalentsBySpecNo(Player* bot, int want, bool) { bot->talents={{uint32(want+100),3}}; bot->free=0; }
 };
 // PRODUCTION_SPEC
 bool RoleHandsFit(Player* p,std::string const& role) { return role != "tank" || p->hands[1].id == 22; }
 bool FitKitPiece(Player* p,int,KitPiece,std::vector<ObjectGuid>*) { p->hands[0]={21}; return true; }
 void RepairKitShape(Player* p,std::string const&,std::vector<ObjectGuid>*) { p->hands[1]={22}; }
 std::string FixtureRevertRoleStrategies(Player*) { return {}; }
+std::string JoinStrategyNames(PlayerbotAI* ai, BotState state) {
+    std::string names;
+    for (auto const& name : ai->GetStrategies(state)) { if (!names.empty()) names += ","; names += name; }
+    return names.empty() ? "none" : names;
+}
 bool RestoreRoleStrategies(PlayerbotAI* ai, StrategySnapshot const& snapshot,uint8 first=0) {
     for(unsigned i=first;i<snapshot.size();++i) ai->strategies[i]=snapshot[i]; return true;
 }
@@ -191,6 +210,51 @@ int main(int argc, char** argv)
         assert(ApplyRoleStrategies(&bot,"auto").empty() && bot.ai.HasStrategy("bear",BOT_STATE_COMBAT));
         return 0;
     }
+    if (scenario == "strategies-retry")
+    {
+        // A companion that will not take the strategy is asked again rather than refused: the
+        // first miss rebuilds the combat engine once, the retries are plain, and both the wait and
+        // the attempt count are bounded so a genuinely unkeepable strategy still ends in a refusal.
+        applied = "dps";
+        bot.talents = {{101, 2}};
+        g_roleSwitches[2] = {1, "healer", {}};
+        failStrategy = true;
+
+        assert(ProcessPendingRoleSwitch(&owner, &bot, 2));
+        assert(!g_roleSwitches[2].pending.empty());          // still queued, not refused
+        assert(writes == 0 && refusals == 0 && retryNotes == 1);
+        assert(bot.ai.resetCalls == 1);                      // one rebuild, not a loop
+        assert(g_roleSwitches[2].nextTryAt > g_fakeNow);
+
+        // too early: wait for the slot instead of hammering the switch
+        assert(ProcessPendingRoleSwitch(&owner, &bot, 2));
+        assert(bot.ai.resetCalls == 1 && retryNotes == 1);
+        assert(!g_roleSwitches[2].pending.empty());
+
+        // with a settled engine the same switch takes
+        g_fakeNow += kRoleStrategyRetrySeconds + 1;
+        failStrategy = false;
+        assert(ProcessPendingRoleSwitch(&owner, &bot, 2));
+        assert(applied == "healer" && g_roleSwitches[2].pending.empty());
+        assert(writes == 1 && confirms == 1 && refusals == 0);
+        return 0;
+    }
+    if (scenario == "strategies-refused")
+    {
+        // Nothing ever sticks: the ladder runs out and the player is told, once.
+        applied = "dps";
+        bot.talents = {{101, 2}};
+        g_roleSwitches[2] = {1, "healer", {}};
+        failStrategy = true;
+        for (int attempt = 0; attempt < kRoleStrategyAttempts + 1; ++attempt)
+        {
+            ProcessPendingRoleSwitch(&owner, &bot, 2);
+            g_fakeNow += kRoleStrategyRetrySeconds * (attempt + 1) + 1;
+        }
+        assert(g_roleSwitches[2].pending.empty() && refusals == 1 && writes == 0);
+        assert(applied == "dps");
+        return 0;
+    }
     if (scenario == "controlled")
     {
         applied="dps";
@@ -235,6 +299,13 @@ int main(int argc, char** argv)
         assert(!writes && !confirms && refusals==1 && applied=="tank" && bot.talents==before);
         return 0;
     }
+    auto const queue = [&](std::string role) {
+        g_roleSwitches[2].pending = role;
+        g_roleSwitches[2].strategyMisses = 0;
+        g_roleSwitches[2].waitFrom = g_fakeNow;
+        g_roleSwitches[2].nextTryAt = 0;
+        g_roleSwitches[2].engineRebuilt = false;
+    };
     applied="dps";
     auto const dpsHands=bot.hands;
     auto const dpsTalents=bot.talents;
@@ -254,26 +325,29 @@ int main(int argc, char** argv)
     assert(ProcessPendingRoleSwitch(&owner,&bot,2));
     assert(!writes && refusals==1 && bot.hands==dpsHands);
     bot.spaces=10;
-    g_roleSwitches[2].pending="tank";
+    queue("tank");
     failStrategy=true;
     assert(ProcessPendingRoleSwitch(&owner,&bot,2));
-    assert(!writes && refusals==2 && !confirms && !publishes && g_roleSwitches[2].pending.empty());
+    // a strategy that will not stick is asked again, not refused on the first try: the loadout is
+    // put back, the combat engine is rebuilt once, and the switch stays queued
+    assert(!writes && refusals==1 && !confirms && !publishes && g_roleSwitches[2].pending=="tank");
+    assert(bot.ai.resetCalls==1 && retryNotes==1);
     assert(bot.hands==dpsHands && bot.talents==dpsTalents && bot.ai.strategies==dpsStrategies);
     failStrategy=false;
+    queue("tank");
     failStore=true;
-    g_roleSwitches[2].pending="tank";
     assert(ProcessPendingRoleSwitch(&owner,&bot,2));
-    assert(writes==1 && refusals==3 && !confirms && !publishes && applied=="dps");
+    assert(writes==1 && refusals==2 && !confirms && !publishes && applied=="dps");
     assert(bot.hands==dpsHands && bot.talents==dpsTalents && bot.ai.strategies==dpsStrategies);
     failStore=false;
-    g_roleSwitches[2].pending="tank";
+    queue("tank");
     assert(ProcessPendingRoleSwitch(&owner,&bot,2));
     assert(writes==2 && confirms==1 && publishes==1 && applied=="tank");
     assert(bot.hands[0].id==21 && bot.hands[1].id==22 && g_staleGear[2].empty());
     assert(g_roleSwitches[2].saved.at("dps").hands==dpsHands);
     assert(!ProcessPendingRoleSwitch(&owner,&bot,2) && confirms==1);
     auto const tankHands=bot.hands;
-    g_roleSwitches[2].pending="dps";
+    queue("dps");
     assert(ProcessPendingRoleSwitch(&owner,&bot,2));
     assert(writes==3 && confirms==2 && publishes==2 && applied=="dps");
     assert(bot.hands==dpsHands && bot.talents==dpsTalents && bot.ai.strategies==dpsStrategies);

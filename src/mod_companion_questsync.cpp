@@ -644,6 +644,14 @@ namespace
         uint32 ownerGuid = 0;
         std::string pending;
         std::map<std::string, SavedRoleLoadout> saved;
+
+        // A role whose AI strategies would not stick is retried before it is refused: a bot
+        // rebuilds its strategy set as its spec and forms change, and an edit that lands in a
+        // half-built engine is silently dropped rather than rejected.
+        uint32 strategyMisses = 0;
+        uint32 waitFrom = 0;
+        uint32 nextTryAt = 0;
+        bool engineRebuilt = false;
     };
     std::map<uint32, RoleSwitchState> g_roleSwitches;
 
@@ -706,6 +714,9 @@ namespace
     std::map<uint32, std::vector<uint32>> g_spellsWithheld;  // bot guid -> gap closers we muted
     std::map<uint32, uint32> g_roleApplyAt;       // bot guid -> last reconcile
     uint32 constexpr kRoleReassertSeconds = 60;   // playerbots drops strategies on spec/level change
+    uint32 constexpr kRoleStrategyRetrySeconds = 3;    // wait between attempts at the same switch
+    uint32 constexpr kRoleStrategySettleSeconds = 15;  // give up after this long and say so
+    uint32 constexpr kRoleStrategyAttempts = 3;        // a miss on the last one is a refusal
 
     bool AnyPlayerInWorld()
     {
@@ -11405,6 +11416,10 @@ public:
             return true;
 
         state.pending = role;
+        state.strategyMisses = 0;
+        state.waitFrom = 0;
+        state.nextTryAt = 0;
+        state.engineRebuilt = false;
         ProcessPendingRoleSwitch(player, FindCompanionPlayer(botGuid), botGuid);
         if (auto const queued = g_roleSwitches.find(botGuid);
             queued != g_roleSwitches.end() && !queued->second.pending.empty())

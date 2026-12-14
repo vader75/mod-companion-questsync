@@ -157,6 +157,21 @@
         return restored;
     }
 
+    /// The strategy names a companion holds in one engine right now. A refusal says which name was
+    /// missed; this says what the engine had instead, which is the difference between "the class has
+    /// no such strategy" and "the edit landed somewhere that was being rebuilt".
+    std::string JoinStrategyNames(PlayerbotAI* ai, BotState state)
+    {
+        std::string names;
+        for (auto const& name : ai->GetStrategies(state))
+        {
+            if (!names.empty())
+                names += ",";
+            names += name;
+        }
+        return names.empty() ? "none" : names;
+    }
+
     // Returns true when the pending request owns this pass, including when it must wait.
     bool ProcessPendingRoleSwitch(Player* owner, Player* bot, uint32 botGuid)
     {
@@ -179,9 +194,18 @@
 
         std::string const role = state.pending;
         std::string const previous = CompanionRole(botGuid);
+        uint32 const now = static_cast<uint32>(time(nullptr));
+        if (!state.waitFrom)
+            state.waitFrom = now;
+        if (state.nextTryAt && now < state.nextTryAt)
+            return true;   // a strategy miss is waiting for its next attempt
         auto const refuse = [&](std::string const& reason)
         {
             state.pending.clear();
+            state.strategyMisses = 0;
+            state.waitFrom = 0;
+            state.nextTryAt = 0;
+            state.engineRebuilt = false;
             ChatHandler(owner->GetSession()).PSendSysMessage("{} could not switch to {} ({}).",
                                                             bot->GetName(), role, reason);
         };
@@ -324,6 +348,41 @@
             g_roleApplied[botGuid] = ledger;
             if (!restored)
                 LOG_ERROR("server.loading", "[CompanionQuestSync] {} role loadout rollback did not verify", bot->GetName());
+
+            // The loadout is back to what it was. If the only thing that went wrong is a strategy
+            // edit that did not stick, ask again before calling it a refusal: a companion handed a
+            // role the moment it is summoned may not have a combat engine to write into yet, and
+            // playerbots drops strategy edits that land in a half-built one. First attempt rebuilds
+            // the engine once; the retries are plain. Time and attempts are both bounded, so a
+            // genuinely unkeepable strategy still ends in an honest refusal.
+            bool const strategyMiss = failure.rfind("AI strategies did not verify", 0) == 0;
+            ++state.strategyMisses;
+            if (strategyMiss)
+            {
+                LOG_INFO("server.loading", "[CompanionQuestSync] {} could not take {} ({}) attempt {}/{}; combat set [{}]",
+                         bot->GetName(), role, failure, state.strategyMisses, kRoleStrategyAttempts,
+                         JoinStrategyNames(ai, BOT_STATE_COMBAT));
+
+                bool const timeLeft = now < state.waitFrom + kRoleStrategySettleSeconds;
+                bool const triesLeft = state.strategyMisses < kRoleStrategyAttempts;
+                if (timeLeft && triesLeft)
+                {
+                    if (!state.engineRebuilt)
+                    {
+                        state.engineRebuilt = true;
+                        ai->SelectiveResetStrategies(BOT_STATE_COMBAT);
+                        // the rebuild repopulates the bot's native set and drops the snapshot the
+                        // rollback had just put back, so put it back again: the companion must be
+                        // exactly as it was while the switch waits
+                        restored = RestoreRoleStrategies(ai, strategies, BOT_STATE_COMBAT) && restored;
+                        ChatHandler(owner->GetSession()).PSendSysMessage(
+                            "{} is not taking the {} stance yet - rebuilding its combat instincts and trying once more.",
+                            bot->GetName(), role);
+                    }
+                    state.nextTryAt = now + kRoleStrategyRetrySeconds * state.strategyMisses;
+                    return true;
+                }
+            }
             refuse(failure + (restored ? "; previous loadout restored" : "; rollback did not verify"));
             return true;
         }
