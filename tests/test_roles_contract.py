@@ -235,8 +235,10 @@ class AddonContract(unittest.TestCase):
         self.assertIn('text:match("^Roles (.*)$")', CORE)
         self.assertIn('pair:match("^(.-)=(.*)$")', CORE)
 
-    def test_each_card_clicks_role_and_applies_server_lock(self):
-        self.assertIn("local function CycleRole(card)", UI)
+    def test_each_card_opens_the_role_list_and_applies_server_lock(self):
+        # a role lands out of combat, so the chip lists the answers instead of stepping to a guess
+        self.assertIn("local function OpenRoleMenu(card)", UI)
+        self.assertNotIn("CycleRole", UI)
         self.assertIn("G.RoleLockAt[name] = GetTime() + 5", UI)
         self.assertNotIn("rolePending", UI)
 
@@ -251,7 +253,12 @@ class AddonContract(unittest.TestCase):
         self.assertIn('[5]  = { "auto", "healer", "dps", "support" }', UI)   # priest: no tank tree
         self.assertIn('[1]  = { "auto", "tank", "dps", "support" }', UI)     # warrior: no heal tree
         self.assertIn('[11] = { "auto", "tank", "healer", "dps", "support" }', UI)
-        self.assertIn('local nextRole = NextInOrder(roleList, RoleFitsClass(card.companion, current) and current or roleList[1])', UI)
+        # the list is built from that table, and only roles it carries are sendable: a stored role
+        # the class cannot carry is shown greyed with the reason, never offered
+        self.assertIn("for _, role in ipairs(RolesFor(companion)) do", UI)
+        self.assertIn('button.sendRole = fits and role or ""', UI)
+        self.assertIn('button:SetText(role .. "  " .. COL_MUTED .. "not a "', UI)
+        self.assertIn("button:Disable()", UI)
 
     def test_a_stored_role_the_class_cannot_carry_is_flagged_not_hidden(self):
         # the value stays (it is what the companion is on); the sentence under the rows says why
@@ -412,11 +419,15 @@ class RoleChangeWindow(unittest.TestCase):
         self.assertIn('flags:match(":l(%d+)")', CORE)
         self.assertIn("G.RoleLockAt = {}, {}, {}, {}, {}", CORE)
 
-    def test_choosing_a_role_sends_the_next_value_immediately(self):
-        chooser = UI[UI.index("local function CycleRole(card)"):UI.index("local function CycleEngage(card)")]
-        self.assertIn('G.Run(".companionsync role " .. name .. " " .. nextRole)', chooser)
-        self.assertIn("G.RoleLockAt[name] = GetTime() + 5", chooser)
-        self.assertIn('if (G.RoleLockAt[name] or 0) > GetTime() then return end', chooser)
+    def test_choosing_a_role_from_the_list_sends_it_once(self):
+        chooser = UI[UI.index("local function OpenRoleMenu(card)"):UI.index("local function CycleEngage(card)")]
+        # the row sends what was clicked, not a step: a queued change has no business guessing
+        self.assertIn('G.Run(".companionsync role " .. name .. " " .. chosen)', UI)
+        self.assertIn("G.RoleLockAt[name] = GetTime() + 5", UI)
+        self.assertIn('if (G.RoleLockAt and G.RoleLockAt[name] or 0) > GetTime() then', chooser)
+        self.assertIn('"asked for " .. chosen .. " - a role settles out of combat"', UI)
+        # and the wait is stated where the choice is made, so it does not read as a dead click
+        self.assertIn("Applies when it is out of combat", UI)
         self.assertNotIn("UnitAffectingCombat", chooser)
 
     def test_the_apply_row_and_order_panel_are_deleted(self):

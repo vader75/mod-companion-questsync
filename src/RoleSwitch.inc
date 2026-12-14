@@ -187,7 +187,17 @@
         }
         if (!CanManageBags(owner, bot) || !IsControlledCompanion(bot, owner) ||
             !RoleChangeRefusal(owner, bot, botGuid).empty())
+        {
+            // the gate that keeps a switch waiting is the most common reason a player sees nothing
+            // happen at all, so say in the log which gate held it
+            std::string const held = RoleChangeRefusal(owner, bot, botGuid);
+            LOG_INFO("server.loading", "[CompanionQuestSync] role {} for {} held: {}", state.pending,
+                     bot->GetName(),
+                     !held.empty() ? held
+                                   : (!CanManageBags(owner, bot) ? "the owner cannot manage this companion's bags"
+                                                                 : "this companion is not controlled by that owner"));
             return true;
+        }
         PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
         if (!ai || !owner->GetSession() || bot->IsNonMeleeSpellCast(false))
             return true;
@@ -201,6 +211,16 @@
             return true;   // a strategy miss is waiting for its next attempt
         auto const refuse = [&](std::string const& reason)
         {
+            // One line in the server log for every refusal. A refusal that only ever existed as a
+            // chat line cannot be diagnosed afterwards, which is exactly how a role that would not
+            // take went unexplained for a day: say what was asked, by whom, and what the companion
+            // looked like when it was asked.
+            LOG_INFO("server.loading",
+                     "[CompanionQuestSync] role {} refused for {} (owner {}): {} - class {}, level {}, spec {}, "
+                     "free talent points {}, previous role {}, combat set [{}]",
+                     role, bot->GetName(), owner->GetName(), reason, uint32(bot->getClass()),
+                     uint32(bot->GetLevel()), uint32(bot->GetActiveSpec()), bot->GetFreeTalentPoints(),
+                     previous, JoinStrategyNames(ai, BOT_STATE_COMBAT));
             state.pending.clear();
             state.strategyMisses = 0;
             state.waitFrom = 0;
@@ -397,6 +417,11 @@
         ReconcileRoleSpells(bot, role);
         ReconcilePetTaunt(bot);
         ChatHandler(owner->GetSession()).PSendSysMessage("{} is now {}.", bot->GetName(), role);
+        LOG_INFO("server.loading",
+                 "[CompanionQuestSync] role {} taken by {} (owner {}): spec {}, combat set [{}], hands {}/{}",
+                 role, bot->GetName(), owner->GetName(), uint32(bot->GetActiveSpec()),
+                 JoinStrategyNames(ai, BOT_STATE_COMBAT),
+                 uint32(ReadRoleHands(bot)[0].GetCounter()), uint32(ReadRoleHands(bot)[1].GetCounter()));
         SendRoleAndSpecLines(owner, ownerGuid);
         return true;
     }

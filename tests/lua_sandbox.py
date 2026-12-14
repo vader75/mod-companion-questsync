@@ -252,8 +252,7 @@ def main() -> int:
             end
             assert(card and #card.chips == 12)
             local expected = {
-                -- a warrior's ladder has no healer in it: tank steps to dps, not to healer
-                role = ".companionsync role Angren dps",
+                -- role is not here: it cannot be applied on the spot, so its chip opens a list
                 hunt = ".companionsync hunt Angren default",
                 reach = ".companionsync hunt reach Angren 30",
                 handin = ".companionsync options Angren handin native",
@@ -267,17 +266,34 @@ def main() -> int:
                 flank = ".companionsync tactics Angren flank on",
             }
             for _, chip in ipairs(card.chips) do
-                local click = chip:GetScript("OnClick")
-                assert(click, "chip has no click handler: " .. chip.rowId)
-                click(chip, "LeftButton")
-                assert(CHAT_COMMANDS[#CHAT_COMMANDS] == expected[chip.rowId],
-                       chip.rowId .. " emitted " .. tostring(CHAT_COMMANDS[#CHAT_COMMANDS]))
-                for _, f in ipairs(_CREATED) do
-                    assert(not (f._strata == "FULLSCREEN_DIALOG" and f:IsShown()),
-                           "chip opened a popup: " .. tostring(chip.rowId))
+                if chip.rowId ~= "role" then
+                    local click = chip:GetScript("OnClick")
+                    assert(click, "chip has no click handler: " .. chip.rowId)
+                    click(chip, "LeftButton")
+                    assert(CHAT_COMMANDS[#CHAT_COMMANDS] == expected[chip.rowId],
+                           chip.rowId .. " emitted " .. tostring(CHAT_COMMANDS[#CHAT_COMMANDS]))
+                    for _, f in ipairs(_CREATED) do
+                        assert(not (f._strata == "FULLSCREEN_DIALOG" and f:IsShown()),
+                               "chip opened a popup: " .. tostring(chip.rowId))
+                    end
                 end
             end
-            assert(#CHAT_COMMANDS == 12)
+            assert(#CHAT_COMMANDS == 11)
+
+            -- the one chip that must not answer on the spot: a role lands out of combat, so it
+            -- offers the whole ladder instead of stepping to a guess
+            local roleChip
+            for _, chip in ipairs(card.chips) do if chip.rowId == "role" then roleChip = chip end end
+            roleChip:GetScript("OnClick")(roleChip, "LeftButton")
+            assert(#CHAT_COMMANDS == 11, "the role chip sent a command instead of opening its list")
+            assert(card.roleMenu and card.roleMenu:IsShown(), "the role list did not open")
+            local warriorRows = {}
+            for _, row in ipairs(card.roleMenu.rows) do
+                if row:IsShown() then warriorRows[row.slotRole] = row end
+            end
+            assert(warriorRows.tank and warriorRows.tank.enabled, "the warrior's list is wrong")
+            assert(not warriorRows.healer, "a warrior was offered healer")
+            card.roleMenu:Hide()
             -- Replacing protocol lines repaints stored values; clicks above did not mutate the displayed state.
             local huntChip, reachChip, gapChip
             for _, chip in ipairs(card.chips) do
@@ -350,11 +366,34 @@ def main() -> int:
             assert(byId.role.enabled and byId.role.value:GetText() == "auto", byId.role.value:GetText())
             event(nil, "CHAT_MSG_SYSTEM", "CSYNC|Roles Vesna=tank")
             assert(byId.role.enabled, "a role the player can move off must stay clickable")
+            -- A role cannot be applied on the spot, so the chip opens the class's own ladder instead
+            -- of cycling blind: one click, every answer it can carry visible, the current one marked.
             local before = #CHAT_COMMANDS
             byId.role:GetScript("OnClick")(byId.role, "LeftButton")
+            assert(#CHAT_COMMANDS == before, "opening the role list must not send anything")
+            local menu = card2.roleMenu
+            assert(menu and menu:IsShown(), "the role chip did not open its list")
+            local offered = {}
+            for _, row in ipairs(menu.rows) do
+                if row:IsShown() then offered[row.slotRole] = row end
+            end
+            assert(offered.healer and offered.dps and offered.support and offered.auto,
+                   "the priest's list is incomplete")
+            assert(offered.healer.enabled and offered.healer.sendRole == "healer", "healer is not offerable")
+            -- the stored role a priest cannot carry is shown, greyed, and cannot be sent
+            assert(offered.tank, "the stored role must still be visible")
+            assert(offered.tank.enabled == false, "a priest was offered tank again")
+            assert(offered.tank.sendRole == "", "a refused role was made clickable")
+            local quiet = #CHAT_COMMANDS
+            offered.tank:GetScript("OnClick")(offered.tank, "LeftButton")
+            assert(#CHAT_COMMANDS == quiet, "clicking the greyed role sent it anyway")
+
+            -- clicking the row it should have offered sends exactly that role, once
+            offered.healer:GetScript("OnClick")(offered.healer, "LeftButton")
             assert(CHAT_COMMANDS[#CHAT_COMMANDS] == ".companionsync role Vesna healer",
                    tostring(CHAT_COMMANDS[#CHAT_COMMANDS]))
             assert(#CHAT_COMMANDS == before + 1)
+            assert(not menu:IsShown(), "the role list stayed open after a choice")
 
             assert(byId.gap.enabled == false, "gap closers offered to a priest")
             assert(byId.gap.caption:GetText() == "Gap Closers", byId.gap.caption:GetText())
@@ -432,7 +471,7 @@ def main() -> int:
             assert(warrior[2] == "tank", "a warrior's ladder starts on " .. tostring(warrior[2]))
             G.Toggle()
         """)
-        print("PASS  two cards paint from payloads; all 12 chip commands exact; no popup opened")
+        print("PASS  two cards paint from payloads; 11 chips answer once, Role opens its list; no popup")
         print("PASS  protocol refresh repaints Hunt, Reach and Gap; legacy no-realm payload paints")
         return 0
     print("FAIL  the addon loads but does not finish registering")

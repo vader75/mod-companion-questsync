@@ -432,19 +432,72 @@ local function NextInOrder(order, current)
     return order[(at % #order) + 1]
 end
 
-local function CycleRole(card)
-    local name = card.companion and card.companion.name
-    if not name or G.Roles == nil then return end
-    G.RoleLockAt = G.RoleLockAt or {}
-    if (G.RoleLockAt[name] or 0) > GetTime() then return end
-    -- a stored role the class cannot carry (a priest left on tank) is not in this ladder, so the
-    -- first click lands on the first role the class can actually do
-    local roleList = RolesFor(card.companion)
+--- What each role does, in the companion's own terms rather than the module's.
+local ROLE_HINTS = {
+    auto    = "its own choice",
+    tank    = "holds the mob",
+    healer  = "keeps the group standing",
+    dps     = "damage",
+    support = "buffs and off-heals",
+}
+
+--- List the roles this class can carry, mark the one it is on, and send exactly what was clicked.
+local function OpenRoleMenu(card)
+    local companion = card and card.companion
+    if not (companion and companion.name and G.Roles) then return end
+    if not card.roleMenu then return end
+
+    local name = companion.name
     local current = G.Roles[name] or "auto"
-    local nextRole = NextInOrder(roleList, RoleFitsClass(card.companion, current) and current or roleList[1])
-    if G.Run(".companionsync role " .. name .. " " .. nextRole) then
-        G.RoleLockAt[name] = GetTime() + 5
+    local list = {}
+    -- a stored role the class cannot carry is still its answer, so it is listed and marked: hiding
+    -- it is how a player ends up staring at a companion that behaves like a tank and a card that
+    -- says something else
+    if not RoleFitsClass(companion, current) then
+        list[#list + 1] = current
     end
+    for _, role in ipairs(RolesFor(companion)) do
+        list[#list + 1] = role
+    end
+    if (G.RoleLockAt and G.RoleLockAt[name] or 0) > GetTime() then
+        G.OnServerMessage("the last role change is still settling - a moment")
+        return
+    end
+
+    for i, button in ipairs(card.roleMenu.rows) do
+        local role = list[i]
+        button.slotRole = role
+        if role then
+            local fits = RoleFitsClass(companion, role)
+            -- only a role this class can actually carry is offerable. A stored role it cannot is
+            -- listed - the player has to be able to see what the companion is on - but it is greyed
+            -- with the reason, because clicking it can only end in a refusal
+            button.sendRole = fits and role or ""
+            local hint = ROLE_HINTS[role] and ("  " .. COL_MUTED .. ROLE_HINTS[role] .. COL_RESET) or ""
+            if not fits then
+                button:SetText(role .. "  " .. COL_MUTED .. "not a " .. (G.ClassName(companion.classId) or "class")
+                    .. " role - the server refuses it" .. COL_RESET)
+                button:Disable()
+                button:UnlockHighlight()
+            else
+                if role == current then
+                    button:SetText("|cff20ff20" .. role .. "|r" .. hint .. COL_MUTED .. " - current" .. COL_RESET)
+                    button:LockHighlight()
+                else
+                    button:SetText(role .. hint)
+                    button:UnlockHighlight()
+                end
+                button:Enable()
+            end
+            button:Show()
+        else
+            button:Hide()
+        end
+    end
+    card.roleMenu:SetHeight(26 + #list * 22)
+    card.roleMenu:ClearAllPoints()
+    card.roleMenu:SetPoint("TOPLEFT", card, "TOPLEFT", 14, -158)
+    card.roleMenu:Show()
 end
 
 local function CycleEngage(card)
@@ -525,10 +578,9 @@ local function OrderState(card, id)
     if id == "role" then
         local current = G.Roles and G.Roles[name]
         if not current then return "Unavailable", false, nil, nil, false, nil, "waiting for the roles line" end
-        local roleList = RolesFor(companion)
-        local nextRole = NextInOrder(roleList, RoleFitsClass(companion, current) and current or roleList[1])
+        local nextRole = "Choose a role"
         if (G.RoleLockAt and G.RoleLockAt[name] or 0) > GetTime() then
-            return current, false, nil, nextRole, false, current, "the last change is settling"
+            return current, false, nil, "Choose a role", false, current, "the last change is settling"
         end
         -- an unfit role is still shown: it is what the companion is on, and hiding it would leave
         -- the player wondering why the companion behaves like a tank
@@ -613,8 +665,9 @@ ClickOrder = function(card, id)
     if not (card and card.companion) then return end
     local name = card.companion.name
 
+    if card.roleMenu and id ~= "role" then card.roleMenu:Hide() end
     if id == "role" then
-        CycleRole(card)
+        OpenRoleMenu(card)
     elseif id == "engage" then
         CycleEngage(card)
     elseif id == "hunt" then
@@ -877,6 +930,46 @@ local function CreateCard()
         AddChip(spec[1], spec[2], spec[3], x, -176)
         x = x + spec[3] + 6
     end
+
+    -- Role is the one setting that cannot answer on the spot: the server applies it once the
+    -- companion is out of combat. A chip that cycles therefore has to guess which of five answers
+    -- was meant, and the guess is invisible - which is how a priest came to be asked for "tank" and
+    -- refused as unsupported. The chip opens this list instead: the class's own ladder, the current
+    -- answer marked, and one line saying when the change actually lands.
+    card.roleMenu = CreateFrame("Frame", nil, card)
+    card.roleMenu:SetFrameStrata("FULLSCREEN_DIALOG")
+    card.roleMenu:SetWidth(250)
+    card.roleMenu:EnableMouse(true)
+    local roleMenuSkin = Chrome("SkinMenuBackground")
+    if roleMenuSkin then
+        roleMenuSkin(card.roleMenu, "bg")
+    else
+        card.roleMenu:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
+        })
+        card.roleMenu:SetBackdropColor(0.07, 0.07, 0.08, 1)
+    end
+    card.roleMenu.title = card.roleMenu:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    card.roleMenu.title:SetPoint("TOPLEFT", 8, -6)
+    card.roleMenu.title:SetText(COL_MUTED .. "Applies when it is out of combat" .. COL_RESET)
+    card.roleMenu.rows = {}
+    for i = 1, 6 do
+        local button = Button(card.roleMenu, "", 234, function(self)
+            local chosen = self.sendRole
+            card.roleMenu:Hide()
+            if not (type(chosen) == "string" and chosen ~= "" and card.companion) then return end
+            local name = card.companion.name
+            G.RoleLockAt = G.RoleLockAt or {}
+            G.RoleLockAt[name] = GetTime() + 5
+            if G.Run(".companionsync role " .. name .. " " .. chosen) then
+                G.OnServerMessage("asked for " .. chosen .. " - a role settles out of combat")
+            end
+        end)
+        button:SetPoint("TOPLEFT", 6, -20 - (i - 1) * 22)
+        card.roleMenu.rows[i] = button
+    end
+    card.roleMenu:Hide()
 
     card.collectButton = Button(card, "Collect delivery", 112, function()
         local companion = card.companion
@@ -1582,6 +1675,7 @@ local function CreateWindow()
         RefreshSupply()
         for _, card in ipairs(cards) do
             if card.moreMenu then card.moreMenu:Hide() end
+            if card.roleMenu then card.roleMenu:Hide() end
         end
     end)
     frame:SetScript("OnDragStart", frame.StartMoving)

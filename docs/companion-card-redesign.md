@@ -138,6 +138,28 @@ tabs keep their state dots; the six chips in each row fit inside the 616px padde
 | Hunt/Reach realm row and legacy fallback | `test_quest_hunt_contract.py` |
 | Exact command per click, repaint from payload, gated chips disabled with their answer still visible, the signpost sentence naming them, a valid role producing no sentence at all, a priest's Role stepping to `healer` | `lua_sandbox.py` |
 
+### The Role chip opens a list
+
+Every other chip answers on the spot, and a click that steps a value is honest: the server applies
+it immediately. Role is the exception - it waits for the companion to leave combat - so a cycling
+chip was guessing which of five answers the player meant, and the guess was invisible. That is how
+a priest came to be asked for `tank`, refused as unsupported.
+
+The Role chip now opens a short list under the card:
+
+- every role **this class can carry** (`ROLES_BY_CLASS`), with one line of what each does
+- the current answer marked `- current`, in green
+- a stored role the class cannot carry still listed - the player must be able to see what the
+  companion is on - but greyed, reading "not a Priest role - the server refuses it", and not sendable
+- the header says "Applies when it is out of combat", so the wait is expected rather than read as
+  a broken click
+
+Choosing a row sends exactly that role once, marks the chip settling for 5s, and answers
+"asked for healer - a role settles out of combat" in the window's notice line. The server's own
+answer still arrives as a chat line and repaints the card, so the card never claims a role the
+server has not stored.
+
+
 ## How a role switch runs, in order
 
 One sequence, the same for every role. Nothing is guessed and nothing is retried to hide a fault:
