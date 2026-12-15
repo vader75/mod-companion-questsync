@@ -30,11 +30,24 @@ or produces something unacceptable, the original sentence is spoken instead.
 | `I caught my ...` / `I took up ...` | Profession catch-up news that rides the vital lane |
 
 A reply is rejected (and the original spoken) when it is empty, has a newline, is over 320
-characters, begins with a protected prefix, loses the single-quoted quest/item names the
-original had, or is less than a quarter of the original's length. The prompt includes one
-worked example and asks for digits (`3`, not `three`): measured against `qwen2.5:3b` on the
-build machine, the rules alone let the model drop quoted names and answer the line instead,
-while the example kept the quoted names and the next action.
+characters, begins with a protected prefix, loses or renames any single-quoted quest/item
+name the original had, invents a new single-quoted name, drops any number the original had,
+or is less than a quarter of the original's length. `Voice.Style` picks the voice:
+
+- `lively` (default) keeps the module's own sentence almost intact and appends one short
+  playful tail after a dash, so whispers read like friendly reminders rather than reports.
+  Each companion gets a steady manner (dry wit, playful, dramatic, fussy worrywart) chosen
+  from its name and guid, and the nudge flavour (playful reminder, mock-serious nudge,
+  gentle tease, pep talk) rotates per whisper. The model is told never to mock the player,
+  never to mention the manner or the instructions, and never to add a fact - no creature,
+  place, item, quest, number, reward or promise that is not already in the message.
+- `loyal` is the original straight, considerate reword with no tail.
+
+The prompt includes one worked example and, for lines that carry them, a `MUST KEEP` line
+listing the quoted names and numbers. Measured against `qwen2.5:3b` on the build machine:
+free rewording with jokes kept only 2 of 5 samples fact-true, while the lively pattern
+(factual part intact + quip tail) kept 8 of 8, which is why the lively style does not let
+the model rewrite the facts interactively.
 
 ## Configuration
 
@@ -49,6 +62,7 @@ All keys live in `configs/modules/mod_companion_questsync.conf` and are read on 
 | `CompanionQuestSync.Voice.TimeoutMs` | `3000` | Per-request timeout, 250-15000 ms. |
 | `CompanionQuestSync.Voice.KeepAlive` | `30m` | `keep_alive` sent to Ollama with each request; keeps the model resident while the realm runs. |
 | `CompanionQuestSync.Voice.MaxPending` | `4` | Cap on queued + in-flight rewrites (1-16). |
+| `CompanionQuestSync.Voice.Style` | `lively` | `lively` = reminder wording with one playful tail (per-companion manner, rotating nudge); `loyal` = straight reword. |
 
 `CompanionQuestSync.Debug = 2` logs each accepted rewrite (`... says: <new> (was: <old>)`) and
 each rejected reply.

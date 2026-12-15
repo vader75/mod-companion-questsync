@@ -509,4 +509,15 @@ CompanionQuestSync.Voice.KeepAlive = "30m"
 #    Most whispers waiting for or inside a rewrite at once (1-16). Beyond this the
 #    original sentence goes out immediately instead of queueing.
 CompanionQuestSync.Voice.MaxPending = 4
+#    CompanionQuestSync.Voice.Style
+#    How the companion sounds when it rewords a whisper:
+#      "lively" - (default) the module's sentence stays almost as written and the companion
+#                 adds one short playful tail after a dash, in a manner that stays with that
+#                 companion (picked from its name and guid) and a nudge flavour that rotates
+#                 per whisper. Reads like a friendly reminder from a friend.
+#      "loyal"  - a straight, considerate reword with no added flourish.
+#    Facts never change in either style: names in single quotes and numbers must survive,
+#    a reply that invents a quoted name is rejected, and anything rejected falls back to
+#    the module's own sentence. Read on boot and `.reload config`.
+CompanionQuestSync.Voice.Style = "lively"
 

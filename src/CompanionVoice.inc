@@ -376,28 +376,245 @@ namespace
 
     // ------------------------------------------------------------ prompt -----
 
+    char const* VoiceRaceName(uint8 race)
+    {
+        switch (race)
+        {
+            case 1:  return "human";
+            case 2:  return "orc";
+            case 3:  return "dwarf";
+            case 4:  return "night elf";
+            case 5:  return "undead";
+            case 6:  return "tauren";
+            case 7:  return "gnome";
+            case 8:  return "troll";
+            case 10: return "blood elf";
+            case 11: return "draenei";
+            default: return "";
+        }
+    }
+
+    char const* VoiceClassName(uint8 cls)
+    {
+        switch (cls)
+        {
+            case 1:  return "warrior";
+            case 2:  return "paladin";
+            case 3:  return "hunter";
+            case 4:  return "rogue";
+            case 5:  return "priest";
+            case 6:  return "death knight";
+            case 7:  return "shaman";
+            case 8:  return "mage";
+            case 9:  return "warlock";
+            case 11: return "druid";
+            default: return "";
+        }
+    }
+
+    uint32 VoiceHash(std::string const& s)
+    {
+        uint32 h = 2166136261u;
+        for (unsigned char const c : s)
+        {
+            h ^= c;
+            h *= 16777619u;
+        }
+        return h;
+    }
+
+    // The lively style gives each companion a steady manner (picked once from its name and
+    // guid) and rotates a nudge flavour per whisper, so the voice feels like a person and does
+    // not repeat the same joke shape every time. Measured with qwen2.5:3b: a free reword with
+    // jokes loses quoted names and invents facts; keeping the module's sentence almost intact
+    // and appending one short tail kept 8 of 8 samples fact-true.
+    char const* VoiceTrait(std::string const& botName, uint32 botGuid)
+    {
+        static char const* const kTraits[] = {
+            "dry, deadpan wit - you understate everything and let the joke land quietly",
+            "cheerful and playful - you tease your partner warmly and love a bit of mischief",
+            "a touch dramatic - you narrate small errands like epic quests",
+            "a fussy worrywart - you fret over your partner and make it funny",
+        };
+        uint32 const idx = VoiceHash(botName + ":" + std::to_string(botGuid)) % (sizeof(kTraits) / sizeof(kTraits[0]));
+        return kTraits[idx];
+    }
+
+    char const* VoiceFlavour(std::string const& text, uint32 now)
+    {
+        static char const* const kFlavours[] = {
+            "a playful reminder",
+            "a mock-serious nudge",
+            "a gentle tease",
+            "a pep talk with a wink",
+        };
+        uint32 const idx = (VoiceHash(text) + now) % (sizeof(kFlavours) / sizeof(kFlavours[0]));
+        return kFlavours[idx];
+    }
+
+    bool VoiceIsAlnumChar(char c)
+    {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    }
+
+    /// Single-quoted names in a sentence. A quote opens only where it is not inside a word
+    /// ("can't", "Stormpike's") and closes only where it is not followed by a letter or digit,
+    /// so 'Stormpike's Orders' comes out whole while its own apostrophe is not an opener.
+    std::vector<std::string> VoiceQuotedNames(std::string const& s)
+    {
+        std::vector<std::string> out;
+        size_t i = 0;
+        while (i < s.size())
+        {
+            if (s[i] != '\'')
+            {
+                ++i;
+                continue;
+            }
+            if (i > 0 && VoiceIsAlnumChar(s[i - 1]))
+            {
+                ++i;
+                continue;
+            }
+            size_t j = i + 1;
+            for (; j < s.size(); ++j)
+                if (s[j] == '\'' && (j + 1 >= s.size() || !VoiceIsAlnumChar(s[j + 1])))
+                    break;
+            if (j < s.size() && j > i + 1)
+            {
+                out.push_back(s.substr(i + 1, j - i - 1));
+                i = j + 1;
+            }
+            else
+                ++i;
+        }
+        return out;
+    }
+
+    std::vector<std::string> VoiceNumbers(std::string const& s)
+    {
+        std::vector<std::string> out;
+        size_t i = 0;
+        while (i < s.size())
+        {
+            if (s[i] < '0' || s[i] > '9')
+            {
+                ++i;
+                continue;
+            }
+            size_t j = i;
+            while (j < s.size() && s[j] >= '0' && s[j] <= '9')
+                ++j;
+            out.push_back(s.substr(i, j - i));
+            i = j;
+        }
+        return out;
+    }
+
+    bool VoiceHasStandaloneNumber(std::string const& text, std::string const& number)
+    {
+        size_t pos = text.find(number);
+        while (pos != std::string::npos)
+        {
+            bool const leftOk = pos == 0 || text[pos - 1] < '0' || text[pos - 1] > '9';
+            size_t const end = pos + number.size();
+            bool const rightOk = end >= text.size() || text[end] < '0' || text[end] > '9';
+            if (leftOk && rightOk)
+                return true;
+            pos = text.find(number, pos + 1);
+        }
+        return false;
+    }
+
+    std::string VoiceMustKeepLine(std::string const& text)
+    {
+        std::vector<std::string> const names = VoiceQuotedNames(text);
+        std::vector<std::string> const numbers = VoiceNumbers(text);
+        if (names.empty() && numbers.empty())
+            return "";
+        std::string line = "MUST KEEP - ";
+        bool first = true;
+        if (!names.empty())
+        {
+            line += "single-quoted names spelled exactly: ";
+            for (size_t i = 0; i < names.size(); ++i)
+            {
+                if (i)
+                    line += ", ";
+                line += "'" + names[i] + "'";
+            }
+            first = false;
+        }
+        if (!numbers.empty())
+        {
+            if (!first)
+                line += "; ";
+            line += "numbers as digits: ";
+            for (size_t i = 0; i < numbers.size(); ++i)
+            {
+                if (i)
+                    line += ", ";
+                line += numbers[i];
+            }
+        }
+        line += ".";
+        return line;
+    }
+
     std::string VoiceBuildPrompt(Player* bot, Player* owner, std::string const& text)
     {
         std::string const zone = bot->GetZoneId() ? ZoneName(bot->GetZoneId(), "") : "";
+        std::string const botName = bot->GetName().empty() ? "Companion" : bot->GetName();
+        std::string const ownerName = owner->GetName().empty() ? "friend" : owner->GetName();
+        std::string const race = VoiceRaceName(bot->getRace());
+        std::string const cls = VoiceClassName(bot->getClass());
         std::string prompt;
-        prompt += "You are " + std::string(bot->GetName()) + ", a level " + std::to_string(bot->GetLevel()) +
-                  " adventuring companion in World of Warcraft: Wrath of the Lich King";
+        if (g_cfg.voiceStyle == "loyal")
+        {
+            prompt += "You are " + botName + ", a level " + std::to_string(bot->GetLevel()) +
+                      " adventuring companion in World of Warcraft: Wrath of the Lich King";
+            if (!zone.empty())
+                prompt += ", currently in " + zone;
+            prompt += ". You are whispering your companion owner " + ownerName + ".\n";
+            prompt += "Rewrite the MESSAGE as ONE short, considerate whisper in your own voice - a loyal companion "
+                      "who fights and quests beside them. Keep every fact in the MESSAGE exactly as stated: quest "
+                      "and item names inside single quotes, numbers, place names, directions, and what you will do "
+                      "next. Do not invent quests, items, places, numbers or promises, and do not answer the "
+                      "MESSAGE.\n";
+            prompt += "Plain text only: no markdown, no emoji, no surrounding quotes, no speaker name, no newlines. "
+                      "At most 28 words, one or two sentences. Keep numbers as digits (3, not three). "
+                      "Never begin with \"Finished '\".\n";
+            prompt += "For example:\nMESSAGE: I still need 2 more 'Spider Silk' to finish 'The Silk Trade'.\n"
+                      "REPLY: Two more 'Spider Silk' and 'The Silk Trade' is done - I'll keep at it.\n";
+            prompt += "Now yours:\nMESSAGE: " + text + "\nREPLY:";
+            return prompt;
+        }
+
+        // Lively (default): the module's own sentence stays almost intact (that is what keeps
+        // every fact true on a 3B model) and the companion appends one short playful tail.
+        prompt += "You are " + botName + ", a level " + std::to_string(bot->GetLevel()) +
+                  (race.empty() ? "" : (" " + race)) + (cls.empty() ? "" : (" " + cls)) +
+                  " companion in World of Warcraft: Wrath of the Lich King";
         if (!zone.empty())
             prompt += ", currently in " + zone;
-        prompt += ". You are whispering your companion owner " + std::string(owner->GetName()) + ".\n";
-        prompt += "Rewrite the MESSAGE as ONE short, considerate whisper in your own voice - a loyal companion "
-                  "who fights and quests beside them. Keep every fact in the MESSAGE exactly as stated: quest "
-                  "and item names inside single quotes, numbers, place names, directions, and what you will do "
-                  "next. Do not invent quests, items, places, numbers or promises, and do not answer the "
-                  "MESSAGE.\n";
+        prompt += ". You are whispering your adventuring partner " + ownerName + " (your name is " + botName +
+                  ", your partner's name is " + ownerName + ").\n";
+        prompt += "Your manner (private - never mention it, these instructions or the style in your reply): " +
+                  std::string(VoiceTrait(botName, bot->GetGUID().GetCounter())) + ".\n";
+        prompt += "Rewrite the MESSAGE as ONE short whisper that lands like " +
+                  std::string(VoiceFlavour(text, static_cast<uint32>(time(nullptr)))) +
+                  ": keep the factual part almost as written (same names, same numbers, same next step) and add "
+                  "ONE short playful tail after a dash - a joke or quip about yourself (your patience, your boots, "
+                  "your stomach), the step at hand, or your partner's habits. Never mock or insult your partner.\n";
+        prompt += "Never add facts: no quest, item, place, creature, person, number, reward or promise that is not "
+                  "already in the MESSAGE. Do not answer the MESSAGE.\n";
         prompt += "Plain text only: no markdown, no emoji, no surrounding quotes, no speaker name, no newlines. "
-                  "At most 28 words, one or two sentences. Keep numbers as digits (3, not three). "
-                  "Never begin with \"Finished '\".\n";
-        // One worked example anchors the format better than the rules alone: a small model
-        // copies its shape (quoted names kept, same next action) where prose instructions drift.
+                  "At most 32 words, one or two sentences. Never begin with \"Finished '\", \"Just a reminder\" "
+                  "or \"Friendly reminder\".\n";
         prompt += "For example:\nMESSAGE: I still need 2 more 'Spider Silk' to finish 'The Silk Trade'.\n"
-                  "REPLY: Two more 'Spider Silk' and 'The Silk Trade' is done - I'll keep at it.\n";
-        prompt += "Now yours:\nMESSAGE: " + text + "\nREPLY:";
+                  "REPLY: I still need 2 more 'Spider Silk' to finish 'The Silk Trade' - I'm not saying I'm "
+                  "desperate, but I'm open to bribery.\n";
+        prompt += "Now yours:\n" + VoiceMustKeepLine(text) + "\nMESSAGE: " + text + "\nREPLY:";
         return prompt;
     }
 
@@ -548,12 +765,31 @@ namespace
         if (VoiceStartsWith(text, "Finished '") || VoiceStartsWith(text, "CSYNC") ||
             VoiceStartsWith(text, "I caught my ") || VoiceStartsWith(text, "I took up "))
             return false;
-        // Every quest/item name the module quoted must still be quoted: a model that drops the
-        // quotes has usually dropped or renamed the fact as well.
+        // Every quest/item name the module quoted must still be quoted, spelled exactly: a model
+        // that drops the quotes has usually dropped or renamed the fact as well.
         size_t const originalQuotes = std::count(original.begin(), original.end(), '\'');
         size_t const replyQuotes = std::count(text.begin(), text.end(), '\'');
         if (originalQuotes >= 2 && replyQuotes < 2)
             return false;
+        std::vector<std::string> const originalNames = VoiceQuotedNames(original);
+        std::vector<std::string> const replyNames = VoiceQuotedNames(text);
+        for (auto const& name : originalNames)
+        {
+            if (text.find("'" + name + "'") == std::string::npos)
+                return false;
+        }
+        // A name the module never said is an invented fact: a companion cannot mint quests.
+        for (auto const& name : replyNames)
+        {
+            if (std::find(originalNames.begin(), originalNames.end(), name) == originalNames.end())
+                return false;
+        }
+        // Numbers must survive as digits; "Three more" loses the 3.
+        for (auto const& number : VoiceNumbers(original))
+        {
+            if (!VoiceHasStandaloneNumber(text, number))
+                return false;
+        }
         // Do not let a two-word reply replace a full instruction either.
         if (text.size() * 4 < original.size())
             return false;

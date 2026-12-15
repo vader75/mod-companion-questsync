@@ -223,6 +223,7 @@ namespace
         uint32 voiceTimeoutMs  = 3000;                          // per-request HTTP timeout
         std::string voiceKeepAlive = "30m";                     // Ollama keep_alive after each call
         uint32 voiceMaxPending = 4;                             // queued + in-flight rewrites, capped
+        std::string voiceStyle = "lively";                      // lively (reminder + quip) or loyal (straight reword)
     };
 
     SyncSettings g_cfg;
@@ -949,6 +950,12 @@ namespace
         g_cfg.voiceTimeoutMs = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Voice.TimeoutMs", 3000), 250u, 15000u);
         g_cfg.voiceKeepAlive = sConfigMgr->GetOption<std::string>("CompanionQuestSync.Voice.KeepAlive", "30m");
         g_cfg.voiceMaxPending = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Voice.MaxPending", 4), 1u, 16u);
+        g_cfg.voiceStyle     = sConfigMgr->GetOption<std::string>("CompanionQuestSync.Voice.Style", "lively");
+        for (char& c : g_cfg.voiceStyle)
+            if (c >= 'A' && c <= 'Z')
+                c = char(c - 'A' + 'a');
+        if (g_cfg.voiceStyle != "loyal")
+            g_cfg.voiceStyle = "lively";
 
         if (g_cfg.intervalSeconds < 5)
             g_cfg.intervalSeconds = 5;

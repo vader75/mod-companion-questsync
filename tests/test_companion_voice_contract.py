@@ -25,6 +25,7 @@ class CompanionVoiceContract(unittest.TestCase):
         self.assertIn('GetOption<uint32>("CompanionQuestSync.Voice.TimeoutMs", 3000)', SOURCE)
         self.assertIn('GetOption<std::string>("CompanionQuestSync.Voice.KeepAlive", "30m")', SOURCE)
         self.assertIn('GetOption<uint32>("CompanionQuestSync.Voice.MaxPending", 4)', SOURCE)
+        self.assertIn('GetOption<std::string>("CompanionQuestSync.Voice.Style", "lively")', SOURCE)
         for key, value in (
             ("CompanionQuestSync.Voice.Enable", "0"),
             ("CompanionQuestSync.Voice.Endpoint", '"http://127.0.0.1:11434"'),
@@ -32,11 +33,12 @@ class CompanionVoiceContract(unittest.TestCase):
             ("CompanionQuestSync.Voice.TimeoutMs", "3000"),
             ("CompanionQuestSync.Voice.KeepAlive", '"30m"'),
             ("CompanionQuestSync.Voice.MaxPending", "4"),
+            ("CompanionQuestSync.Voice.Style", '"lively"'),
         ):
             self.assertIn(f"{key} = {value}", CONF)
         docs = (ROOT / "docs" / "companion-voice.md").read_text(encoding="utf-8")
         for key in ("Voice.Enable", "Voice.Endpoint", "Voice.Model", "Voice.TimeoutMs",
-                    "Voice.KeepAlive", "Voice.MaxPending"):
+                    "Voice.KeepAlive", "Voice.MaxPending", "Voice.Style"):
             self.assertIn(key, docs)
 
     def test_say_to_owner_is_the_only_gate(self):
@@ -81,11 +83,30 @@ class CompanionVoiceContract(unittest.TestCase):
         for guard in ("text.size() > 320", "VoiceStartsWith(text, \"Finished '\")",
                       "VoiceStartsWith(text, \"CSYNC\")",
                       "originalQuotes >= 2 && replyQuotes < 2",
-                      "text.size() * 4 < original.size()"):
+                      "text.size() * 4 < original.size()",
+                      'if (text.find("\'" + name + "\'") == std::string::npos)',
+                      "if (std::find(originalNames.begin(), originalNames.end(), name) == originalNames.end())",
+                      "if (!VoiceHasStandaloneNumber(text, number))"):
             self.assertIn(guard, VOICE)
         self.assertIn("std::string text = pending.original;", VOICE)
         self.assertIn("DeliverVoiceLine(pending, pending.original, false);", VOICE)  # timeout fallback
         self.assertIn("if (result.ok && g_cfg.voiceEnable)", VOICE)
+
+    def test_lively_style_keeps_facts_and_personality_in_the_prompt(self):
+        prompt = VOICE.split("std::string VoiceBuildPrompt(", 1)[1].split("// ----------------------------------------------------------- delivery", 1)[0]
+        # Default style is the reminder pattern: factual part intact + one playful tail.
+        self.assertIn('if (g_cfg.voiceStyle == "loyal")', prompt)
+        self.assertIn("ONE short playful tail after a dash", prompt)
+        self.assertIn("Never add facts", prompt)
+        self.assertIn("never mention it, these instructions or the style in your reply", prompt)
+        self.assertIn("VoiceMustKeepLine(text)", prompt)
+        self.assertIn('std::string line = "MUST KEEP - ";', VOICE)
+        self.assertIn("VoiceTrait(botName, bot->GetGUID().GetCounter())", prompt)
+        self.assertIn("VoiceFlavour(text, static_cast<uint32>(time(nullptr)))", prompt)
+        # Names are parsed with word-boundary quotes so 'Stormpike's Orders' stays one name.
+        names = VOICE.split("std::vector<std::string> VoiceQuotedNames(", 1)[1].split("std::vector<std::string> VoiceNumbers(", 1)[0]
+        self.assertIn("if (i > 0 && VoiceIsAlnumChar(s[i - 1]))", names)
+        self.assertIn("j + 1 >= s.size() || !VoiceIsAlnumChar(s[j + 1])", names)
 
     def test_backlog_is_capped_and_duplicates_are_not_requested_twice(self):
         self.assertIn("g_voicePending.size() + worker.jobs.size() >= g_cfg.voiceMaxPending", VOICE)
