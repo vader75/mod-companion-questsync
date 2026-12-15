@@ -61,6 +61,12 @@ class PlayerbotsCoupling(unittest.TestCase):
         self.assertIn("Playerbots.DropObsoleteQuests", CONF)
         self.assertIn("Playerbots.AutoPickReward", CONF)
 
+    def test_loot_reserve_vetoes_anything_only_vendor_or_auction_would_take(self):
+        reserve = SOURCE.split("bool ReserveCompanionLootSlot(", 1)[1].split("\n#endif", 1)[0]
+        self.assertIn("usage != ITEM_USAGE_VENDOR && usage != ITEM_USAGE_AH", reserve)
+        self.assertNotIn("ITEM_SUBCLASS_JUNK", reserve)
+        self.assertNotIn("ITEM_CLASS_MISC", reserve)
+
 
 if __name__ == "__main__":
     unittest.main()

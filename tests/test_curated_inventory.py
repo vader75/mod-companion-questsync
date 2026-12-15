@@ -113,10 +113,15 @@ class ManagedInventory(unittest.TestCase):
             self.assertIn(guard, patch)
         reserve = SOURCE.split('bool ReserveCompanionLootSlot(', 1)[1].split('\n#endif', 1)[0]
         for guard in ('GetFreeInventorySpace() > CompanionBagReserve',
-                      'proto->SubClass != ITEM_SUBCLASS_JUNK', '!= ITEM_USAGE_VENDOR',
+                      'proto->SellPrice', 'usage != ITEM_USAGE_VENDOR && usage != ITEM_USAGE_AH',
                       'CanReleaseTemplate(bot, owner, proto)', '"always loot list"',
                       'IsControlledCompanion(bot, owner)', 'HasCurrentCustody('):
             self.assertIn(guard, reserve)
+        # Pressure-only, not junk-only: unwanted white/green gear and trade goods are the bulk
+        # of bag pressure, and playerbots' normal loot strategy accepts VENDOR/AH items.
+        self.assertNotIn('ITEM_SUBCLASS_JUNK', reserve)
+        self.assertNotIn('ITEM_CLASS_MISC', reserve)
+        self.assertNotIn('Quality != ITEM_QUALITY_POOR', reserve)
 
     def test_quest_bag_rescue_only_sells_confirmed_junk(self):
         tidy = SOURCE.split('uint32 TidyInventory(Player* owner, Player* bot)\n', 1)[1].split('/// Resolve the owner', 1)[0]

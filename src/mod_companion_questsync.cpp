@@ -6949,17 +6949,27 @@ namespace
     }
 
 #if defined(CQ_HAS_COMPANION_LOOT_POLICY) && defined(MOD_PLAYERBOTS)
+    /// Bag-pressure intake rule for companion corpse loot, run from the core's
+    /// pre-store hook (patches/azerothcore-companion-loot-reserve.patch).
+    ///
+    /// With fewer than CompanionBagReserve free slots, refuse to store a new stack
+    /// of anything the companion's own AI would only vendor or auction - grey junk,
+    /// and the unwanted white/green gear and trade goods that are most of the
+    /// pressure. playerbots' normal loot strategy accepts VENDOR/AH items
+    /// (NormalLootStrategy::CanLoot), and its own "bags nearly full" skip is
+    /// disabled for real-player masters (LootAction.cpp), so without this a
+    /// companion keeps taking what it will only sell. Quest items, upgrades,
+    /// consumables, profession reagents and always-loot entries rate other usages
+    /// or are excluded below, so they still land; skinning is untouched (the core
+    /// hook skips skinnable corpses).
     bool ReserveCompanionLootSlot(Player* bot, uint32 entry)
     {
-
         if (!g_cfg.enable || !g_cfg.sellJunk || !bot->GetSession() || !IsBotSession(bot->GetSession()) ||
             bot->GetFreeInventorySpace() > CompanionBagReserve)
             return false;
 
         ItemTemplate const* proto = sObjectMgr->GetItemTemplate(entry);
-        // Restrict intake to the explicit junk class, not grey equipment or trade goods.
-        if (!proto || proto->Quality != ITEM_QUALITY_POOR || !proto->SellPrice ||
-            proto->Class != ITEM_CLASS_MISC || proto->SubClass != ITEM_SUBCLASS_JUNK)
+        if (!proto || !proto->SellPrice)
             return false;
 
         PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
@@ -6969,8 +6979,11 @@ namespace
             return false;
 
         auto* context = ai->GetAiObjectContext();
-        if (context->GetValue<std::set<uint32>&>("always loot list")->Get().count(entry) ||
-            context->GetValue<ItemUsage>("item usage", entry)->Get() != ITEM_USAGE_VENDOR)
+        if (context->GetValue<std::set<uint32>&>("always loot list")->Get().count(entry))
+            return false;
+
+        ItemUsage const usage = context->GetValue<ItemUsage>("item usage", entry)->Get();
+        if (usage != ITEM_USAGE_VENDOR && usage != ITEM_USAGE_AH)
             return false;
 
         return HasCurrentCustody(owner->GetGUID().GetCounter(), bot->GetGUID().GetCounter(), true);
