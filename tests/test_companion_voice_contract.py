@@ -46,7 +46,7 @@ class CompanionVoiceContract(unittest.TestCase):
         self.assertIn("CompanionQuestSync.Voice.Enable = 0", conf := CONF)
 
     def test_say_to_owner_is_the_only_gate(self):
-        body = SOURCE.split("ObjectGuid readyGiver, bool queued)\n", 1)[1].split("\n    void FlushNotes(", 1)[0]
+        body = SOURCE.split("ObjectGuid readyGiver, bool queued,\n                    bool banter)\n", 1)[1].split("\n    void FlushNotes(", 1)[0]
         self.assertIn("!queued && VoiceEligible(", body)
         self.assertIn("QueueVoiceRewrite(", body)
         # The repeat latch records the module's own text before a rewrite is queued, and a
@@ -58,7 +58,7 @@ class CompanionVoiceContract(unittest.TestCase):
         # limit, the queue or the stale-quest checks.
         self.assertIn("SayToOwner(bot, owner, text, pending.minGap, pending.validWhileMissing, pending.handIn,",
                       VOICE)
-        self.assertIn("pending.tradeNoticeId, pending.readyGiver, queued);", VOICE)
+        self.assertIn("pending.tradeNoticeId, pending.readyGiver, queued, pending.banter);", VOICE)
         self.assertNotIn(".Whisper(", VOICE)
 
     def test_protocol_and_actionable_lines_are_never_sent_to_the_model(self):
@@ -129,6 +129,10 @@ class CompanionVoiceContract(unittest.TestCase):
         self.assertIn("VoiceHasInsult(text)", VOICE)
         self.assertIn("if (VoiceHasInsult(text))", VOICE)
         self.assertIn("VoiceFlavour(text, static_cast<uint32>(time(nullptr)))", prompt)
+        # Ambient banter uses its own prompt branch: manner kept, no "fact - tail" shape.
+        self.assertIn("if (banter)", prompt)
+        self.assertIn("ONE short, in-character whisper about adventuring together", prompt)
+        self.assertIn("ONE short, in-character whisper about adventuring together", prompt)
         # Names are parsed with word-boundary quotes so 'Stormpike's Orders' stays one name.
         names = VOICE.split("std::vector<std::string> VoiceQuotedNames(", 1)[1].split("std::vector<std::string> VoiceNumbers(", 1)[0]
         self.assertIn("if (i > 0 && VoiceIsAlnumChar(s[i - 1]))", names)

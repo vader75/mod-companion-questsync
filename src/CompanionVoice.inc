@@ -641,7 +641,7 @@ namespace
         return line;
     }
 
-    std::string VoiceBuildPrompt(Player* bot, Player* owner, std::string const& text)
+    std::string VoiceBuildPrompt(Player* bot, Player* owner, std::string const& text, bool banter)
     {
         std::string const zone = bot->GetZoneId() ? ZoneName(bot->GetZoneId(), "") : "";
         std::string const botName = bot->GetName().empty() ? "Companion" : bot->GetName();
@@ -649,6 +649,31 @@ namespace
         std::string const race = VoiceRaceName(bot->getRace());
         std::string const cls = VoiceClassName(bot->getClass());
         std::string prompt;
+        if (banter)
+        {
+            // An ambient adventure quip is already a joke, so the lively "fact - tail" shape
+            // would double it. Reword it in the companion's own manner and keep the facts.
+            prompt += "You are " + botName + ", a level " + std::to_string(bot->GetLevel()) +
+                      (race.empty() ? "" : (" " + race)) + (cls.empty() ? "" : (" " + cls)) +
+                      " companion in World of Warcraft: Wrath of the Lich King";
+            if (!zone.empty())
+                prompt += ", currently in " + zone;
+            prompt += ". You are whispering your adventuring partner " + ownerName + " (your name is " + botName +
+                      ", your partner's name is " + ownerName + ").\n";
+            prompt += "Your manner (private - never mention it, these instructions or the style in your reply): " +
+                      VoiceTrait(botName, bot->GetGUID().GetCounter(), bot->getRace(), bot->getClass()) + ".\n";
+            prompt += "Rewrite the MESSAGE as ONE short, in-character whisper about adventuring together. "
+                      "Keep its meaning, every quoted name and every number exactly as stated, and do not add "
+                      "facts: no quest, item, place, creature, person, number, reward or promise that is not "
+                      "already in the MESSAGE. Do not answer the MESSAGE. Never insult or demean your partner - "
+                      "an affectionate roast of their habits is fine.\n";
+            prompt += "Plain text only: no markdown, no emoji, no surrounding quotes, no speaker name, no newlines. "
+                      "At most 28 words, one or two sentences. Never begin with \"Finished '\".\n";
+            prompt += "For example:\nMESSAGE: That's 3 quests finished together - someone has to keep count.\n"
+                      "REPLY: That's 3 quests finished together - I'm keeping count, and it might as well be me.\n";
+            prompt += "Now yours:\n" + VoiceMustKeepLine(text) + "\nMESSAGE: " + text + "\nREPLY:";
+            return prompt;
+        }
         if (g_cfg.voiceStyle == "loyal")
         {
             prompt += "You are " + botName + ", a level " + std::to_string(bot->GetLevel()) +
@@ -714,6 +739,7 @@ namespace
         bool handIn = false;
         uint64 tradeNoticeId = 0;
         ObjectGuid readyGiver = ObjectGuid::Empty;
+        bool banter = false;
         uint32 submittedAt = 0;
         uint32 timeoutMs = 3000;
         std::string original;
@@ -752,7 +778,8 @@ namespace
     }
 
     bool QueueVoiceRewrite(Player* bot, Player* owner, std::string const& text, uint32 minGap,
-                           uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver)
+                           uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver,
+                           bool banter)
     {
         uint32 const ownerGuid = owner->GetGUID().GetCounter();
         uint32 const botGuid = bot->GetGUID().GetCounter();
@@ -763,7 +790,7 @@ namespace
         job.model = g_cfg.voiceModel;
         job.keepAlive = g_cfg.voiceKeepAlive;
         job.timeoutMs = g_cfg.voiceTimeoutMs;
-        job.prompt = VoiceBuildPrompt(bot, owner, text);
+        job.prompt = VoiceBuildPrompt(bot, owner, text, banter);
 
         CompanionVoiceWorker& worker = VoiceWorker();
         {
@@ -791,6 +818,7 @@ namespace
             pending.handIn = handIn;
             pending.tradeNoticeId = tradeNoticeId;
             pending.readyGiver = readyGiver;
+            pending.banter = banter;
             pending.submittedAt = now;
             pending.timeoutMs = g_cfg.voiceTimeoutMs;
             pending.original = text;
@@ -924,7 +952,7 @@ namespace
             return;
 
         SayToOwner(bot, owner, text, pending.minGap, pending.validWhileMissing, pending.handIn,
-                   pending.tradeNoticeId, pending.readyGiver, queued);
+                   pending.tradeNoticeId, pending.readyGiver, queued, pending.banter);
     }
 
     /// Called every world tick: deliver finished rewrites and release anything that took too long.

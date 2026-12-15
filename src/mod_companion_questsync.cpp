@@ -224,6 +224,13 @@ namespace
         std::string voiceKeepAlive = "30m";                     // Ollama keep_alive after each call
         uint32 voiceMaxPending = 4;                             // queued + in-flight rewrites, capped
         std::string voiceStyle = "lively";                      // lively (reminder + quip) or loyal (straight reword)
+
+        // Companion banter (CompanionBanter.inc): occasional unprompted quips about the run.
+        bool banterEnable      = true;
+        uint32 banterMinGap    = 240;   // seconds between banter slots, shortest (120-3600)
+        uint32 banterMaxGap    = 540;   // longest (min-7200)
+        uint32 banterChance    = 70;    // % chance a due slot actually speaks (0-100)
+        uint32 banterMaxPerQuarter = 2; // most lines per owner in a rolling fifteen minutes (1-8)
     };
 
     SyncSettings g_cfg;
@@ -580,11 +587,12 @@ namespace
     WorldObject* FindReadyQuestEnder(Player* bot, Quest const* quest);
     bool SayToOwner(Player* bot, Player* owner, std::string const& text, uint32 minGap = 45,
                     uint32 validWhileMissing = 0, bool handIn = false, uint64 tradeNoticeId = 0,
-                    ObjectGuid readyGiver = ObjectGuid::Empty, bool queued = false);
+                    ObjectGuid readyGiver = ObjectGuid::Empty, bool queued = false, bool banter = false);
     // Companion voice (CompanionVoice.inc): eligibility gate and the async rewrite queue.
     bool VoiceEligible(Player* bot, Player* owner, std::string const& text, uint32 ownerGuid, uint64 tradeNoticeId);
     bool QueueVoiceRewrite(Player* bot, Player* owner, std::string const& text, uint32 minGap,
-                           uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver);
+                           uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver,
+                           bool banter = false);
     static uint16 FindFreeBagPos(Player* bot, Item const* item);
     std::map<uint32, std::set<uint32>> g_repairing;       // bot guid -> quests being re-collected
     std::unordered_map<uint32, uint32> g_positionNoticeAt;  // bot guid -> unix time
@@ -956,6 +964,14 @@ namespace
                 c = char(c - 'A' + 'a');
         if (g_cfg.voiceStyle != "loyal")
             g_cfg.voiceStyle = "lively";
+
+        // Companion banter. Read on boot and `.reload config`, like the rest.
+        g_cfg.banterEnable = sConfigMgr->GetOption<bool>("CompanionQuestSync.Banter.Enable", true);
+        g_cfg.banterMinGap = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Banter.MinGapSeconds", 240), 120u, 3600u);
+        g_cfg.banterMaxGap = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Banter.MaxGapSeconds", 540),
+                                        g_cfg.banterMinGap, 7200u);
+        g_cfg.banterChance = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Banter.ChancePercent", 70), 0u, 100u);
+        g_cfg.banterMaxPerQuarter = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Banter.MaxPer15Min", 2), 1u, 8u);
 
         if (g_cfg.intervalSeconds < 5)
             g_cfg.intervalSeconds = 5;
@@ -3135,7 +3151,8 @@ namespace
     /// player can act on. Unthrottled per-quest whispering is what makes a rough
     /// levelling session feel like an error console.
     bool SayToOwner(Player* bot, Player* owner, std::string const& text, uint32 minGap,
-                    uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver, bool queued)
+                    uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver, bool queued,
+                    bool banter)
     {
         if (!owner || !owner->GetSession())
             return false;
@@ -3181,7 +3198,7 @@ namespace
         // worker's result comes back through here with `queued` set and takes the normal
         // rate-limit / fairness path.
         if (!queued && VoiceEligible(bot, owner, text, ownerGuid, tradeNoticeId) &&
-            QueueVoiceRewrite(bot, owner, text, minGap, validWhileMissing, handIn, tradeNoticeId, readyGiver))
+            QueueVoiceRewrite(bot, owner, text, minGap, validWhileMissing, handIn, tradeNoticeId, readyGiver, banter))
             return false;
 
         if (!commandReply && last && now - last < minGap)
@@ -10760,6 +10777,7 @@ namespace
 #include "QuestHunt.inc"
 #include "CompanionOptions.inc"
 #include "CompanionVoice.inc"
+#include "CompanionBanter.inc"
 #include "PoolStock.inc"
 
     /// The mod-playerbots settings this module's correctness depends on, checked on
@@ -10832,6 +10850,7 @@ public:
     {
         ApplyDeliveryReceipts(); // a core-accepted transaction may finish after disable
         UpdateCompanionVoice(); // deliver rewrites / time them out on the world tick
+        UpdateCompanionBanter(diff); // occasional unprompted quips about the run, on their own clock
         _tacticsAccumulator += diff;
         if (_tacticsAccumulator >= 2000)
         {
@@ -10983,6 +11002,7 @@ public:
             SessionTally& tally = g_session[player->GetGUID().GetCounter()];
             tally.added += report.added;
             tally.completed += report.completed;
+            BanterOnQuestsCompleted(player->GetGUID().GetCounter(), report.completed);
             tally.reopened += report.reopened;
             // Count each quest once per session. The sweep re-checks a blocked quest
             // every 20 s, so adding skipped.size() per pass reported 23 "refusals" for
@@ -13875,6 +13895,7 @@ public:
         g_sessionRefused.erase(ownerGuid);
         g_whisperQueue.erase(ownerGuid);
         g_lastWhisperAt.erase(ownerGuid);
+        ForgetBanterForOwner(ownerGuid);
 
         for (uint32 const botGuid : companions)
             g_multiCompanionBySpeaker.erase(botGuid);

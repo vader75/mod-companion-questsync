@@ -523,3 +523,24 @@ CompanionQuestSync.Voice.MaxPending = 4
 #    the module's own sentence. Read on boot and `.reload config`.
 CompanionQuestSync.Voice.Style = "lively"
 
+#
+#    Companion banter (ambient adventure quips)
+#        Every so often - when both of you are out of combat and no other whisper is
+#        waiting - a companion remarks on the adventure you are having together: quests
+#        finished, zones crossed, deaths survived, time on the road, a habit roast. Every
+#        line is built from facts the module already knows (counts, zone names, level,
+#        time), so a companion never invents one. Companion voice, when enabled, only
+#        rewords them; news still outranks banter and banter never jumps the 45-second
+#        whisper lane.
+#        Default: 1 - the direct way to make companions feel alive.
+CompanionQuestSync.Banter.Enable = 1
+#    Shortest and longest gap in seconds between banter lines for one owner, picked at
+#    random for each slot (120-3600 and min-7200). Default: 4 to 9 minutes.
+CompanionQuestSync.Banter.MinGapSeconds = 240
+CompanionQuestSync.Banter.MaxGapSeconds = 540
+#    Chance (0-100) that a due slot actually speaks; the rest are skipped so the rhythm
+#    never feels mechanical. Default: 70.
+CompanionQuestSync.Banter.ChancePercent = 70
+#    Most banter lines per owner in any rolling fifteen minutes (1-8). Default: 2.
+CompanionQuestSync.Banter.MaxPer15Min = 2
+

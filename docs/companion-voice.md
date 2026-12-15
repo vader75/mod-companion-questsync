@@ -50,6 +50,9 @@ or is less than a quarter of the original's length. `Voice.Style` picks the voic
   (idiot, stupid, useless, and similar) is rejected and the original sentence is spoken.
 - `loyal` is the original straight, considerate reword with no tail.
 
+Ambient adventure quips (`docs/companion-banter.md`) use a separate banter prompt: the same
+manner and a short reword with no tail, because the quip itself is already the joke.
+
 The prompt includes one worked example and, for lines that carry them, a `MUST KEEP` line
 listing the quoted names and numbers. Measured against `qwen2.5:3b` on the build machine:
 free rewording with jokes kept only 2 of 5 samples fact-true, while the lively pattern
