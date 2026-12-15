@@ -64,6 +64,12 @@ each rejected reply.
   itself only sends requests and `keep_alive`. If nothing is loaded, Ollama loads the model on
   the first request, which is why warming it matters for the first whisper.
 
+Measured on the build machine (RTX 2080 Ti, `qwen2.5:3b`): a cold load takes 45-105 s
+(portal `Start all` warms it after logins open), a warm rewrite 0.1-0.2 s, and the loaded
+model holds 2164 MB of VRAM - released again when the realm stops. A whisper that arrives
+while the model is still cold times out at `Voice.TimeoutMs` and keeps the module's own
+wording, which is the intended behaviour rather than a stall.
+
 ## Portal integration
 
 The portal's **Companion AI** page (admin) shows Ollama reachability and loaded models, edits
