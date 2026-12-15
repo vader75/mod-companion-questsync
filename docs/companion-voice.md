@@ -49,6 +49,24 @@ free rewording with jokes kept only 2 of 5 samples fact-true, while the lively p
 (factual part intact + quip tail) kept 8 of 8, which is why the lively style does not let
 the model rewrite the facts interactively.
 
+## Running without Ollama
+
+The voice layer is entirely optional. The module ships with `CompanionQuestSync.Voice.Enable = 0`,
+so a realm that never installs Ollama never starts a worker thread, never opens a socket and
+never waits on the model - companions speak the module's own sentences and every other feature
+(quest sync, hand-ins, pins, trades) is untouched. Building worldserver needs nothing from
+Ollama either: the HTTP client is Boost.Beast, already part of the core build.
+
+If the layer is switched on but Ollama is absent, stopped, or the model is not pulled, the
+worker's request fails (connection refused) or times out and the original sentence is delivered
+instead - the world thread is never blocked and nothing errors out. The portal reports the
+situation as its own state (`off`, `down`, `missing`, `unconfigured`) with a one-line advice
+telling the operator to start Ollama, pull the model, or leave the voice layer off; the dashboard
+keeps the realm's online ring untouched by the optional AI service, and `Start all` logs a skip
+reason instead of failing or waiting on the model. The realm's own `ci/tools/write-confs.py`
+only pins `Voice.Enable = 1` when Ollama answers with the configured model at deploy time,
+otherwise it leaves the voice off so a machine without AI runs exactly like one with it.
+
 ## Configuration
 
 All keys live in `configs/modules/mod_companion_questsync.conf` and are read on boot and

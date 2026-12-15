@@ -40,6 +40,10 @@ class CompanionVoiceContract(unittest.TestCase):
         for key in ("Voice.Enable", "Voice.Endpoint", "Voice.Model", "Voice.TimeoutMs",
                     "Voice.KeepAlive", "Voice.MaxPending", "Voice.Style"):
             self.assertIn(key, docs)
+        # Optional AI: the doc states the layer runs without Ollama and the module ships off.
+        self.assertIn("## Running without Ollama", docs)
+        self.assertIn("never starts a worker thread", docs)
+        self.assertIn("CompanionQuestSync.Voice.Enable = 0", conf := CONF)
 
     def test_say_to_owner_is_the_only_gate(self):
         body = SOURCE.split("bool SayToOwner(Player* bot, Player* owner, std::string const& text, uint32 minGap,", 1)[1][:1400]
