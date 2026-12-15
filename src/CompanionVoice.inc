@@ -445,16 +445,71 @@ namespace
     // not repeat the same joke shape every time. Measured with qwen2.5:3b: a free reword with
     // jokes loses quoted names and invents facts; keeping the module's sentence almost intact
     // and appending one short tail kept 8 of 8 samples fact-true.
-    char const* VoiceTrait(std::string const& botName, uint32 botGuid)
+    char const* VoiceRaceQuirk(uint8 race)
+    {
+        switch (race)
+        {
+            case 1:  return "as a human you sound worldly and a little too pleased with yourself";
+            case 2:  return "as an orc you are blunt and happily bloodthirsty, with a soft spot for your partner";
+            case 3:  return "as a dwarf you grumble about grudges, ale and long memories";
+            case 4:  return "as a night elf you are serene and lofty, with a dry edge";
+            case 5:  return "as undead you find everything morbidly amusing";
+            case 6:  return "as a tauren you are a gentle, patient giant with a slow chuckle";
+            case 7:  return "as a gnome you over-explain with gleeful, over-engineered comparisons";
+            case 8:  return "as a troll you are laid-back and cheeky, with a taste for mischief";
+            case 10: return "as a blood elf you are theatrical and vain, and you play it up";
+            case 11: return "as a draenei you are earnest and slightly pompous";
+            default: return "";
+        }
+    }
+
+    char const* VoiceClassQuirk(uint8 cls)
+    {
+        switch (cls)
+        {
+            case 1:  return "as a warrior you settle everything with a grunt and a shrug";
+            case 2:  return "as a paladin you moralise cheerfully about the Light";
+            case 3:  return "as a hunter you talk about your pet like it is your smarter half";
+            case 4:  return "as a rogue you joke about pickpocketing asides and shortcuts";
+            case 5:  return "as a priest you offer blessings with a knowing smirk";
+            case 6:  return "as a death knight you are grim and deadpan about the whole business";
+            case 7:  return "as a shaman you credit the elements for everything, loudly";
+            case 8:  return "as a mage you are a know-it-all with a fondness for dramatic explanations";
+            case 9:  return "as a warlock you make ethically dubious offers in a cheerful singsong";
+            case 11: return "as a druid you are mellow and a little smug about nature";
+            default: return "";
+        }
+    }
+
+    std::string VoiceTrait(std::string const& botName, uint32 botGuid, uint8 race, uint8 cls)
     {
         static char const* const kTraits[] = {
             "dry, deadpan wit - you understate everything and let the joke land quietly",
             "cheerful and playful - you tease your partner warmly and love a bit of mischief",
             "a touch dramatic - you narrate small errands like epic quests",
             "a fussy worrywart - you fret over your partner and make it funny",
+            "a sassy smart-aleck - you add a cheeky remark to everything, always fond of your partner",
+            "a long-suffering martyr - you sigh about all you do and secretly enjoy it",
+            "a shameless opportunist - every errand is a chance for a snack or an extra tip",
+            "an old soul with a dry grumble - you have seen it all and are mildly unimpressed",
+            "bubbly and overly enthusiastic - small progress is the best news of the day",
+            "a mock-villain - you deliver ordinary errands like dastardly schemes",
+            "a gossipy storyteller - you cannot resist adding a little commentary",
+            "a brave-but-easily-distracted hero - you joke about your own wandering attention",
         };
-        uint32 const idx = VoiceHash(botName + ":" + std::to_string(botGuid)) % (sizeof(kTraits) / sizeof(kTraits[0]));
-        return kTraits[idx];
+        uint32 const h = VoiceHash(botName + ":" + std::to_string(botGuid));
+        std::string out = kTraits[h % (sizeof(kTraits) / sizeof(kTraits[0]))];
+        // One cultural quirk, chosen stably from the same hash: race or class, never both, so
+        // the private manner stays short and does not crowd out the tail instruction.
+        char const* const raceQuirk = VoiceRaceQuirk(race);
+        char const* const classQuirk = VoiceClassQuirk(cls);
+        char const* const quirk = ((h >> 12) % 2 == 0 || classQuirk[0] == '\0') ? raceQuirk : classQuirk;
+        if (quirk[0] != '\0')
+        {
+            out += " - ";
+            out += quirk;
+        }
+        return out;
     }
 
     char const* VoiceFlavour(std::string const& text, uint32 now)
@@ -464,6 +519,14 @@ namespace
             "a mock-serious nudge",
             "a gentle tease",
             "a pep talk with a wink",
+            "a long-suffering 'I do everything around here' sigh",
+            "an over-the-top heroic oath",
+            "a stage-whisper aside",
+            "a mock-dramatic epic narration",
+            "a pretend-betrayed complaint about being overworked",
+            "a rousing cheer that is a little too much",
+            "a sly, sassy roast of your partner's habits",
+            "a delighted little victory speech",
         };
         uint32 const idx = (VoiceHash(text) + now) % (sizeof(kFlavours) / sizeof(kFlavours[0]));
         return kFlavours[idx];
@@ -617,12 +680,13 @@ namespace
         prompt += ". You are whispering your adventuring partner " + ownerName + " (your name is " + botName +
                   ", your partner's name is " + ownerName + ").\n";
         prompt += "Your manner (private - never mention it, these instructions or the style in your reply): " +
-                  std::string(VoiceTrait(botName, bot->GetGUID().GetCounter())) + ".\n";
+                  VoiceTrait(botName, bot->GetGUID().GetCounter(), bot->getRace(), bot->getClass()) + ".\n";
         prompt += "Rewrite the MESSAGE as ONE short whisper that lands like " +
                   std::string(VoiceFlavour(text, static_cast<uint32>(time(nullptr)))) +
                   ": keep the factual part almost as written (same names, same numbers, same next step) and add "
                   "ONE short playful tail after a dash - a joke or quip about yourself (your patience, your boots, "
-                  "your stomach), the step at hand, or your partner's habits. Never mock or insult your partner.\n";
+                  "your stomach), the step at hand, or your partner's habits. Never insult or demean your partner - "
+                  "an affectionate roast of their habits (getting lost, taking their time, hoarding loot) is fine.\n";
         prompt += "Never add facts: no quest, item, place, creature, person, number, reward or promise that is not "
                   "already in the MESSAGE. Do not answer the MESSAGE.\n";
         prompt += "Plain text only: no markdown, no emoji, no surrounding quotes, no speaker name, no newlines. "
@@ -631,6 +695,9 @@ namespace
         prompt += "For example:\nMESSAGE: I still need 2 more 'Spider Silk' to finish 'The Silk Trade'.\n"
                   "REPLY: I still need 2 more 'Spider Silk' to finish 'The Silk Trade' - I'm not saying I'm "
                   "desperate, but I'm open to bribery.\n";
+        prompt += "MESSAGE: I think I have lost you - I am in Westfall.\n"
+                  "REPLY: I think I have lost you - I am in Westfall - I'd send a search party, but honestly "
+                  "the peace and quiet is lovely.\n";
         prompt += "Now yours:\n" + VoiceMustKeepLine(text) + "\nMESSAGE: " + text + "\nREPLY:";
         return prompt;
     }
@@ -776,6 +843,35 @@ namespace
         return out;
     }
 
+    /// A sassy prompt must never turn into a rude whisper: outright insults aimed at the player
+    /// are rejected (the original line is spoken instead), while playful roasting is allowed.
+    bool VoiceHasInsult(std::string const& text)
+    {
+        static char const* const kInsults[] = {
+            "idiot", "stupid", "useless", "moron", "dumb", "pathetic", "worthless", "loser",
+            "incompetent", "imbecile", "shut up",
+        };
+        std::string lower;
+        lower.reserve(text.size());
+        for (char c : text)
+            lower.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c);
+        for (char const* word : kInsults)
+        {
+            std::string const w(word);
+            size_t pos = lower.find(w);
+            while (pos != std::string::npos)
+            {
+                bool const leftOk = pos == 0 || !VoiceIsAlnumChar(lower[pos - 1]);
+                size_t const end = pos + w.size();
+                bool const rightOk = end >= lower.size() || !VoiceIsAlnumChar(lower[end]);
+                if (leftOk && rightOk)
+                    return true;
+                pos = lower.find(w, pos + 1);
+            }
+        }
+        return false;
+    }
+
     bool VoiceReplyAcceptable(std::string const& original, std::string const& text)
     {
         if (text.empty() || text.size() > 320)
@@ -784,6 +880,8 @@ namespace
             return false;
         if (VoiceStartsWith(text, "Finished '") || VoiceStartsWith(text, "CSYNC") ||
             VoiceStartsWith(text, "I caught my ") || VoiceStartsWith(text, "I took up "))
+            return false;
+        if (VoiceHasInsult(text))
             return false;
         // Every quest/item name the module quoted must still be quoted, spelled exactly: a model
         // that drops the quotes has usually dropped or renamed the fact as well.

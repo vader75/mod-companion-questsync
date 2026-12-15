@@ -35,12 +35,19 @@ name the original had, invents a new single-quoted name, drops any number the or
 or is less than a quarter of the original's length. `Voice.Style` picks the voice:
 
 - `lively` (default) keeps the module's own sentence almost intact and appends one short
-  playful tail after a dash, so whispers read like friendly reminders rather than reports.
-  Each companion gets a steady manner (dry wit, playful, dramatic, fussy worrywart) chosen
-  from its name and guid, and the nudge flavour (playful reminder, mock-serious nudge,
-  gentle tease, pep talk) rotates per whisper. The model is told never to mock the player,
-  never to mention the manner or the instructions, and never to add a fact - no creature,
-  place, item, quest, number, reward or promise that is not already in the message.
+  playful tail after a dash, so whispers read like friendly reminders with a bit of cheek.
+  Each companion gets a steady manner - one of twelve characters (dry wit, playful, dramatic,
+  fussy worrywart, sassy smart-aleck, long-suffering martyr, and so on) plus one race or
+  class quirk (a grumbling dwarf, a theatrical blood elf, a pet-obsessed hunter, a morally
+  dubious warlock) - all chosen from its name and guid so it stays the same companion from
+  session to session. The nudge flavour rotates per whisper through twelve shape-and-tone
+  prompts (playful reminder, mock-serious nudge, stage-whisper aside, mock-dramatic epic
+  narration, pretend-betrayed complaint, sly sassy roast, victory speech, ...). The model is
+  told never to insult or demean the player (an affectionate roast of their habits - getting
+  lost, taking their time, hoarding loot - is allowed), never to mention the manner or the
+  instructions, and never to add a fact - no creature, place, item, quest, number, reward or
+  promise that is not already in the message. A reply that contains an outright insult
+  (idiot, stupid, useless, and similar) is rejected and the original sentence is spoken.
 - `loyal` is the original straight, considerate reword with no tail.
 
 The prompt includes one worked example and, for lines that carry them, a `MUST KEEP` line

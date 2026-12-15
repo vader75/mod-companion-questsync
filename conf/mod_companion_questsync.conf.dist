@@ -513,8 +513,10 @@ CompanionQuestSync.Voice.MaxPending = 4
 #    How the companion sounds when it rewords a whisper:
 #      "lively" - (default) the module's sentence stays almost as written and the companion
 #                 adds one short playful tail after a dash, in a manner that stays with that
-#                 companion (picked from its name and guid) and a nudge flavour that rotates
-#                 per whisper. Reads like a friendly reminder from a friend.
+#                 companion (one of twelve characters plus a race or class quirk, picked from
+#                 its name and guid) and a flavour that rotates per whisper (reminder, tease,
+#                 stage-whisper aside, mock-dramatic narration, sassy roast, ...). Reads like a
+#                 cheeky reminder from a friend; insults aimed at the player are rejected.
 #      "loyal"  - a straight, considerate reword with no added flourish.
 #    Facts never change in either style: names in single quotes and numbers must survive,
 #    a reply that invents a quoted name is rejected, and anything rejected falls back to

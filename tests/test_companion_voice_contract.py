@@ -98,7 +98,8 @@ class CompanionVoiceContract(unittest.TestCase):
                       "text.size() * 4 < original.size()",
                       'if (text.find("\'" + name + "\'") == std::string::npos)',
                       "if (std::find(originalNames.begin(), originalNames.end(), name) == originalNames.end())",
-                      "if (!VoiceHasStandaloneNumber(text, number))"):
+                      "if (!VoiceHasStandaloneNumber(text, number))",
+                      "if (VoiceHasInsult(text))"):
             self.assertIn(guard, VOICE)
         self.assertIn("std::string text = pending.original;", VOICE)
         # Timeout fallback and rewritten delivery both come from the voice queue, so both pass
@@ -116,7 +117,17 @@ class CompanionVoiceContract(unittest.TestCase):
         self.assertIn("never mention it, these instructions or the style in your reply", prompt)
         self.assertIn("VoiceMustKeepLine(text)", prompt)
         self.assertIn('std::string line = "MUST KEEP - ";', VOICE)
-        self.assertIn("VoiceTrait(botName, bot->GetGUID().GetCounter())", prompt)
+        self.assertIn("VoiceTrait(botName, bot->GetGUID().GetCounter(), bot->getRace(), bot->getClass())", prompt)
+        # Race/class quirks ride on the same stable hash as the manner, one at a time.
+        self.assertIn("VoiceRaceQuirk(uint8 race)", VOICE)
+        self.assertIn("VoiceClassQuirk(uint8 cls)", VOICE)
+        self.assertIn("((h >> 12) % 2 == 0 || classQuirk[0] == '\\0') ? raceQuirk : classQuirk", VOICE)
+        # Sassy flavour is allowed, but never an outright insult aimed at the player.
+        self.assertIn("Never insult or demean your partner", prompt)
+        self.assertIn("an affectionate roast of their habits", prompt)
+        self.assertIn("a sly, sassy roast of your partner's habits", VOICE)
+        self.assertIn("VoiceHasInsult(text)", VOICE)
+        self.assertIn("if (VoiceHasInsult(text))", VOICE)
         self.assertIn("VoiceFlavour(text, static_cast<uint32>(time(nullptr)))", prompt)
         # Names are parsed with word-boundary quotes so 'Stormpike's Orders' stays one name.
         names = VOICE.split("std::vector<std::string> VoiceQuotedNames(", 1)[1].split("std::vector<std::string> VoiceNumbers(", 1)[0]
