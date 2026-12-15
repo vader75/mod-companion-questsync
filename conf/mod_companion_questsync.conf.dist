@@ -482,7 +482,7 @@ CompanionQuestSync.HeartbeatSeconds = 300
 CompanionQuestSync.Debug = 0
 
 #
-#    Companion voice (experimental)
+#    Companion voice (optional, off by default)
 #        Reword the companion's whisper in its own voice through a local language model
 #        (Ollama, plain HTTP). Display-only: the model is handed the sentence the module
 #        already built and may only reword it; every failure, timeout or rejected reply

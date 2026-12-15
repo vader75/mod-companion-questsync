@@ -1,4 +1,4 @@
-# Companion voice (experimental)
+# Companion voice
 
 An optional language-model layer that rewords a companion's whisper in its own voice before
 the player hears it. It is **display-only**: the model is handed the sentence the module has
