@@ -91,6 +91,7 @@ extern DBCStorage<AreaTableEntry> sAreaTableStore;
 #include "ReachTargetActions.h"
 #include "Pet.h"             // pet autocasts: Growl and Torment are what taunt for us
 #include "SpellMgr.h"        // naming a pet ability we turn off
+#include "SpellAuraEffects.h" // rest aura probe (food/drink buffs)
 #include "Playerbots.h"    // GET_PLAYERBOT_AI
 #ifdef MOD_PLAYERBOTS
 #include "PlayerbotMgr.h"
@@ -188,6 +189,7 @@ namespace
         uint32 roleChangeCooldown = 60;     // seconds between role changes for one companion (0 = off)
         uint32 specFollowRole = 2;          // 0 off, 1 log the decision, 2 restore or build talents
         uint32 specMinLevel = 10;           // the first level with native talent points
+        uint32 manaRegenPercent = 0;        // % of max mana restored per second at rest; 0 = off
         std::string formation  = "auto";    // auto | close | tight | loose | spread | lead | off
 
         bool gatherCatchUp     = true;      // the land asks a minimum of its gatherers
@@ -894,6 +896,8 @@ namespace
         g_cfg.roleChangeCooldown = sConfigMgr->GetOption<uint32>("CompanionQuestSync.RoleChangeCooldown", 60);
         g_cfg.specFollowRole = sConfigMgr->GetOption<uint32>("CompanionQuestSync.SpecFollowRole", 2);
         g_cfg.specMinLevel = sConfigMgr->GetOption<uint32>("CompanionQuestSync.SpecMinLevel", 10);
+        g_cfg.manaRegenPercent = std::clamp(
+            sConfigMgr->GetOption<uint32>("CompanionQuestSync.ManaRegenPercent", 0), 0u, 100u);
 
         g_cfg.gatherCatchUp      = sConfigMgr->GetOption<bool>("CompanionQuestSync.GatherCatchUp", true);
         g_cfg.professionNoGather = sConfigMgr->GetOption<uint32>("CompanionQuestSync.ProfessionNoGather", 0);
@@ -10775,6 +10779,7 @@ namespace
 
 #include "CombatTactics.inc"
 #include "QuestHunt.inc"
+#include "CompanionRest.inc"
 #include "CompanionOptions.inc"
 #include "CompanionVoice.inc"
 #include "CompanionBanter.inc"
@@ -10886,6 +10891,16 @@ public:
         CheckPendingSummons();
         CheckPendingReleases();
         SweepIntegrity();
+
+        // Quick rest recovery (ManaRegenPercent) runs on its own one-second clock:
+        // the drink sit is seconds long, and a pass on the 30 s sync timer would
+        // fill the pool long after the companion had already stood up.
+        _restAccumulator += diff;
+        if (_restAccumulator >= kRestTickMs)
+        {
+            _restAccumulator = 0;
+            UpdateRestRecovery();
+        }
 
         // Ground gathering runs on its own clock, not the pass's. A chest is a hop and a
         // loot, and the whole point is that the companion is seen taking it - on a thirty
@@ -11173,12 +11188,15 @@ private:
     uint32 _gatherAccumulator = 0;
     uint32 _tacticsAccumulator = 0;
     uint32 _lootPurgeAccumulator = 0;
+    uint32 _restAccumulator = 0;
 
     /// How often the gather step runs. Short enough that the companion is seen taking the
     /// object, long enough that a grid search for one spawn costs nothing.
     static constexpr uint32 kGatherTickMs = 2000;
     /// How often no-gather mode strips gathering entries from the loot stacks.
     static constexpr uint32 kLootPurgeMs = 2000;
+    /// How often ManaRegenPercent tops up a resting companion's mana.
+    static constexpr uint32 kRestTickMs = 1000;
     bool _announced = false;
 
     // Heartbeat window state (Debug >= 2).

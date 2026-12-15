@@ -377,6 +377,15 @@ CompanionQuestSync.SpecFollowRole = 2
 # Below this level a role switch changes its kit and strategies, not its talents.
 # Default: 10
 CompanionQuestSync.SpecMinLevel = 10
+# Quick rest recovery: while a mana-using companion is out of combat and resting (sitting
+# on a drink or standing still beside you), restore this percentage of its maximum mana
+# per second. When mana and health are both full it stands up and resumes at once instead
+# of sitting out the rest of Playerbots' food-cheat drink timer (which can run to 20 s).
+# 0 = off, Playerbots' own drink-and-wait behaviour. Values are clamped to 0-100.
+# A realm balance choice, so it stays a conf key rather than a per-companion card chip.
+# See docs/companion-mana-recovery.md. Default: 0
+CompanionQuestSync.ManaRegenPercent = 0
+
 # The land asks a minimum of its gatherers: on entering a zone, a companion whose
 # gathering skill sits below the zone asks (~5 points per zone level) is caught up to
 # that minimum once, with one line in chat. Organically-gathered skill is never reduced.
