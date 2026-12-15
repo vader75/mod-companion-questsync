@@ -47,6 +47,11 @@ class PlayerbotsCoupling(unittest.TestCase):
         self.assertIn('g_cfg.pbAutoPickReward != "yes" && g_cfg.handInMode != 0', body)
         self.assertIn("Playerbots.AutoPickReward", body)
 
+    def test_grey_quests_are_refused_only_while_playerbots_cleaner_is_on(self):
+        self.assertIn("if (g_cfg.pbDropObsoleteQuests && IsGreyFor(bot, quest))", SOURCE)
+        self.assertNotIn("if (IsGreyFor(bot, quest))", SOURCE)
+        self.assertIn("Playerbots.DropObsoleteQuests", SOURCE.split("bool IsGreyFor(", 1)[0][-300:])
+
     def test_docs_name_the_current_playerbots_prefix(self):
         self.assertIn("Playerbots.SyncQuestWithPlayer = 0", README)
         self.assertNotIn("AiPlayerbot.SyncQuestWithPlayer = 0", README)

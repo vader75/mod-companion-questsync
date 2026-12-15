@@ -8003,7 +8003,8 @@ namespace
 
     /// Is this quest grey for the companion? Same rule the playerbots quest-log
     /// cleaner uses (DropObsoleteQuests drops anything more than 5-8 levels below
-    /// the bot, by level band).
+    /// the bot, by level band). Only consulted while Playerbots.DropObsoleteQuests
+    /// is on: that switch is what makes the cleaner actually drop the copy.
     bool IsGreyFor(Player* bot, Quest const* quest)
     {
         int32 const botLevel = int32(bot->GetLevel());
@@ -8167,8 +8168,10 @@ namespace
                 // A grey quest is dropped by the companion's own quest-log cleaner
                 // (playerbots' DropObsoleteQuests) within a pass or two, so adding it
                 // again just makes the player watch it be re-accepted. Don't fight
-                // the cleaner - say it once and move on.
-                if (IsGreyFor(bot, quest))
+                // the cleaner - say it once and move on. The module reads that
+                // playerbots setting: with the cleaner off the quest sticks, so it is
+                // mirrored like any other.
+                if (g_cfg.pbDropObsoleteQuests && IsGreyFor(bot, quest))
                 {
                     if (report)
                         AddSkipped(*report, quest, "grey for the companion - outgrown");
