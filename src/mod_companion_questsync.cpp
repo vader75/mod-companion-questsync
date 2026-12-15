@@ -580,7 +580,7 @@ namespace
     WorldObject* FindReadyQuestEnder(Player* bot, Quest const* quest);
     bool SayToOwner(Player* bot, Player* owner, std::string const& text, uint32 minGap = 45,
                     uint32 validWhileMissing = 0, bool handIn = false, uint64 tradeNoticeId = 0,
-                    ObjectGuid readyGiver = ObjectGuid::Empty, bool voiced = false);
+                    ObjectGuid readyGiver = ObjectGuid::Empty, bool queued = false);
     // Companion voice (CompanionVoice.inc): eligibility gate and the async rewrite queue.
     bool VoiceEligible(Player* bot, Player* owner, std::string const& text, uint32 ownerGuid, uint64 tradeNoticeId);
     bool QueueVoiceRewrite(Player* bot, Player* owner, std::string const& text, uint32 minGap,
@@ -3135,17 +3135,17 @@ namespace
     /// player can act on. Unthrottled per-quest whispering is what makes a rough
     /// levelling session feel like an error console.
     bool SayToOwner(Player* bot, Player* owner, std::string const& text, uint32 minGap,
-                    uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver, bool voiced)
+                    uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver, bool queued)
     {
         if (!owner || !owner->GetSession())
             return false;
 
         // Companion voice: when enabled, the model rewords the line on a worker thread and
-        // delivery comes back through this same function with `voiced` set. Queueing here keeps
-        // the rate limit, the fairness queue and every staleness check exactly as they were.
-        if (!voiced && VoiceEligible(bot, owner, text, owner->GetGUID().GetCounter(), tradeNoticeId) &&
-            QueueVoiceRewrite(bot, owner, text, minGap, validWhileMissing, handIn, tradeNoticeId, readyGiver))
-            return false;
+        // delivery comes back through this same function with `queued` set (true for either
+        // the rewritten line or the original fallback). The repeat latch and the voice gate
+        // run only for a fresh call: both were already applied when the line was queued, and
+        // the latch must keep the module's own wording rather than the reworded one. The
+        // delivery still takes the normal rate-limit, fairness queue and staleness checks.
 
         // With several companions the player cannot tell who is speaking, so the name
         // goes in front. With one it would be noise, and the module is careful not to be
@@ -3163,8 +3163,11 @@ namespace
         // notices stay paced even if the command synchronously runs a quest pass.
         bool const commandReply = g_commandReplyOwner == ownerGuid && !handIn;
 
-        // asked-for replies answer every time; ambient news that has not changed does not repeat
-        if (!commandReply && !handIn && tradeNoticeId == 0 && !text.empty())
+        // asked-for replies answer every time; ambient news that has not changed does not repeat.
+        // Queued deliveries skip the latch: the module's own text was recorded when the line
+        // was queued, and recording the reworded line instead would make every later pass look
+        // new (and a queued original would be swallowed as its own repeat).
+        if (!queued && !commandReply && !handIn && tradeNoticeId == 0 && !text.empty())
         {
             auto const memory = g_lastSpoken.find(botGuid);
             if (memory != g_lastSpoken.end() && memory->second.first == text && now >= memory->second.second &&
@@ -3172,6 +3175,15 @@ namespace
                 return false;
             g_lastSpoken[botGuid] = { text, now };
         }
+
+        // Companion voice gate, after the repeat latch and before the rate limit. While a
+        // rewrite is pending this returns false without touching the whisper timers; the
+        // worker's result comes back through here with `queued` set and takes the normal
+        // rate-limit / fairness path.
+        if (!queued && VoiceEligible(bot, owner, text, ownerGuid, tradeNoticeId) &&
+            QueueVoiceRewrite(bot, owner, text, minGap, validWhileMissing, handIn, tradeNoticeId, readyGiver))
+            return false;
+
         if (!commandReply && last && now - last < minGap)
         {
             // Hold it, do not lose it. The one-shot "help me finish this quest"

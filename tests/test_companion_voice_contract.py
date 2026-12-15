@@ -46,14 +46,19 @@ class CompanionVoiceContract(unittest.TestCase):
         self.assertIn("CompanionQuestSync.Voice.Enable = 0", conf := CONF)
 
     def test_say_to_owner_is_the_only_gate(self):
-        body = SOURCE.split("bool SayToOwner(Player* bot, Player* owner, std::string const& text, uint32 minGap,", 1)[1][:1400]
-        self.assertIn("!voiced && VoiceEligible(", body)
+        body = SOURCE.split("ObjectGuid readyGiver, bool queued)\n", 1)[1].split("\n    void FlushNotes(", 1)[0]
+        self.assertIn("!queued && VoiceEligible(", body)
         self.assertIn("QueueVoiceRewrite(", body)
-        # The delivery re-enters SayToOwner with voiced=true, so no whisper bypasses the rate
+        # The repeat latch records the module's own text before a rewrite is queued, and a
+        # queued delivery must not overwrite it with the reworded line - otherwise every later
+        # pass would look new, repeating the same news and re-asking the model.
+        self.assertIn("if (!queued && !commandReply && !handIn && tradeNoticeId == 0 && !text.empty())", body)
+        self.assertLess(body.index("g_lastSpoken.find(botGuid)"), body.index("VoiceEligible("))
+        # The delivery re-enters SayToOwner with queued=true, so no whisper bypasses the rate
         # limit, the queue or the stale-quest checks.
         self.assertIn("SayToOwner(bot, owner, text, pending.minGap, pending.validWhileMissing, pending.handIn,",
                       VOICE)
-        self.assertIn("pending.tradeNoticeId, pending.readyGiver, voiced);", VOICE)
+        self.assertIn("pending.tradeNoticeId, pending.readyGiver, queued);", VOICE)
         self.assertNotIn(".Whisper(", VOICE)
 
     def test_protocol_and_actionable_lines_are_never_sent_to_the_model(self):
@@ -76,10 +81,13 @@ class CompanionVoiceContract(unittest.TestCase):
 
     def test_ollama_generate_request_shape(self):
         self.assertIn("/api/generate", VOICE)
-        self.assertIn("num_predict", VOICE)
+        # 32 words of reply need more than 64 tokens; truncation mid-sentence could otherwise
+        # still pass validation and reach the player.
+        self.assertIn('\\"num_predict\\":96', VOICE)
         self.assertIn("temperature", VOICE)
         self.assertIn("keep_alive", VOICE)
         self.assertIn("http::verb::post", VOICE)
+        self.assertIn("parser.body_limit(16384)", VOICE)
         self.assertIn("http://", VOICE)           # plain HTTP only
         self.assertNotIn("https://", VOICE)
 
@@ -93,7 +101,10 @@ class CompanionVoiceContract(unittest.TestCase):
                       "if (!VoiceHasStandaloneNumber(text, number))"):
             self.assertIn(guard, VOICE)
         self.assertIn("std::string text = pending.original;", VOICE)
-        self.assertIn("DeliverVoiceLine(pending, pending.original, false);", VOICE)  # timeout fallback
+        # Timeout fallback and rewritten delivery both come from the voice queue, so both pass
+        # the queued flag; the repeat latch was written before the rewrite was requested.
+        self.assertIn("DeliverVoiceLine(pending, pending.original, true);", VOICE)  # timeout fallback
+        self.assertIn("DeliverVoiceLine(pending, text, true);", VOICE)
         self.assertIn("if (result.ok && g_cfg.voiceEnable)", VOICE)
 
     def test_lively_style_keeps_facts_and_personality_in_the_prompt(self):
@@ -113,7 +124,8 @@ class CompanionVoiceContract(unittest.TestCase):
         self.assertIn("j + 1 >= s.size() || !VoiceIsAlnumChar(s[j + 1])", names)
 
     def test_backlog_is_capped_and_duplicates_are_not_requested_twice(self):
-        self.assertIn("g_voicePending.size() + worker.jobs.size() >= g_cfg.voiceMaxPending", VOICE)
+        self.assertIn("g_voicePending.size() >= g_cfg.voiceMaxPending", VOICE)
+        self.assertNotIn("g_voicePending.size() + worker.jobs.size()", VOICE)
         self.assertIn("pending.second.botGuid == botGuid && pending.second.original == text", VOICE)
         self.assertIn("if (worker.results.size() < 32)", VOICE)
 

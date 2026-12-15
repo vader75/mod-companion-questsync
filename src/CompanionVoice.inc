@@ -11,8 +11,9 @@
 //   - Protocol strings are never fed to the model. `Finished '<quest>' - that pin can go.` clears
 //     a map pin, `CSYNC|` lines are the addon wire protocol, and answers to an explicit player
 //     command or a live trade window are already the right words.
-//   - Every reply is checked: length, one line, no protocol prefix, and the single-quoted names
-//     of the original sentence still present. Anything else falls back to the original.
+//   - Every reply is checked: length, one line, no protocol prefix, every single-quoted name of
+//     the original sentence still present verbatim (and no new quoted name invented), and every
+//     original number still present as a digit. Anything else falls back to the original.
 //   - The message still goes through SayToOwner at delivery, so the 45-second per-owner gap, the
 //     fairness queue, the stale-quest revalidation and the per-companion Whispers option all
 //     keep working exactly as before.
@@ -92,7 +93,7 @@ namespace
         body += "{\"model\":\"" + VoiceJsonEscape(job.model) + "\",";
         body += "\"prompt\":\"" + VoiceJsonEscape(job.prompt) + "\",";
         body += "\"stream\":false,";
-        body += "\"options\":{\"temperature\":0.7,\"top_p\":0.9,\"num_predict\":64},";
+        body += "\"options\":{\"temperature\":0.7,\"top_p\":0.9,\"num_predict\":96},";
         body += "\"keep_alive\":\"" + VoiceJsonEscape(job.keepAlive) + "\"}";
         return body;
     }
@@ -321,13 +322,17 @@ namespace
             http::write(stream, req);
 
             beast::flat_buffer buffer;
-            http::response<http::string_body> res;
+            // A local generate reply is a few hundred bytes; cap the parser so a broken or
+            // hostile endpoint cannot make the worker allocate the 8 MB Beast default.
+            http::response_parser<http::string_body> parser;
+            parser.body_limit(16384);
             stream.expires_after(expires);
-            http::read(stream, buffer, res);
+            http::read(stream, buffer, parser);
 
             beast::error_code ec;
             stream.socket().shutdown(asio::ip::tcp::socket::shutdown_both, ec);
 
+            http::response<http::string_body> const& res = parser.get();
             if (res.result() != http::status::ok)
                 return false;
             return VoiceExtractResponse(res.body(), out);
@@ -363,15 +368,27 @@ namespace
         }
     }
 
-    void EnsureVoiceWorker()
+    bool EnsureVoiceWorker()
     {
         CompanionVoiceWorker& worker = VoiceWorker();
         std::lock_guard<std::mutex> guard(worker.lock);
         if (!worker.running)
         {
             worker.running = true;
-            std::thread(VoiceWorkerLoop, std::ref(worker)).detach();
+            try
+            {
+                std::thread(VoiceWorkerLoop, std::ref(worker)).detach();
+            }
+            catch (...)
+            {
+                // Thread creation can fail under resource exhaustion; never let that escape
+                // into a world tick. The queued job has no worker and times out to its
+                // original line, and a later whisper tries again.
+                worker.running = false;
+                return false;
+            }
         }
+        return true;
     }
 
     // ------------------------------------------------------------ prompt -----
@@ -691,7 +708,10 @@ namespace
                 if (pending.second.botGuid == botGuid && pending.second.original == text)
                     return true;
             }
-            if (g_voicePending.size() + worker.jobs.size() >= g_cfg.voiceMaxPending)
+            // One entry per accepted job, from queue until result or timeout, so this map
+            // is the whole "queued plus in-flight" count the config describes. Adding
+            // worker.jobs on top would count a waiting job twice and cut the cap short.
+            if (g_voicePending.size() >= g_cfg.voiceMaxPending)
                 return false;
 
             job.id = ++worker.nextId;
@@ -796,7 +816,7 @@ namespace
         return true;
     }
 
-    void DeliverVoiceLine(CompanionVoicePending const& pending, std::string const& text, bool voiced)
+    void DeliverVoiceLine(CompanionVoicePending const& pending, std::string const& text, bool queued)
     {
         Player* owner = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(pending.ownerGuid));
         if (!owner || !owner->IsInWorld() || !owner->GetSession())
@@ -806,7 +826,7 @@ namespace
             return;
 
         SayToOwner(bot, owner, text, pending.minGap, pending.validWhileMissing, pending.handIn,
-                   pending.tradeNoticeId, pending.readyGiver, voiced);
+                   pending.tradeNoticeId, pending.readyGiver, queued);
     }
 
     /// Called every world tick: deliver finished rewrites and release anything that took too long.
@@ -846,7 +866,6 @@ namespace
                 continue;
 
             std::string text = pending.original;
-            bool voiced = false;
             if (result.ok && g_cfg.voiceEnable)
             {
                 std::string const speakerPrefix = MultiCompanionSpeech(bot) ? bot->GetName() + ": " : "";
@@ -854,7 +873,6 @@ namespace
                 if (VoiceReplyAcceptable(pending.original, cleaned))
                 {
                     text = cleaned;
-                    voiced = true;
                     if (g_cfg.debug >= 2)
                         LOG_INFO("server.loading", "[CompanionQuestSync] voice: {} says: {} (was: {})",
                                  bot->GetName(), text, pending.original);
@@ -862,7 +880,10 @@ namespace
                 else if (g_cfg.debug >= 2)
                     LOG_INFO("server.loading", "[CompanionQuestSync] voice: rejected reply: {}", result.text);
             }
-            DeliverVoiceLine(pending, text, voiced);
+            // queued=true marks a delivery from the voice queue, whether it carries the rewrite
+            // or the original: the repeat latch and the voice gate were already applied when
+            // the line was queued, so the delivery must run neither a second time.
+            DeliverVoiceLine(pending, text, true);
         }
 
         uint32 const now = static_cast<uint32>(time(nullptr));
@@ -875,7 +896,9 @@ namespace
                 itr = g_voicePending.erase(itr);
                 if (g_cfg.debug >= 1)
                     LOG_INFO("server.loading", "[CompanionQuestSync] voice: timed out, speaking the original");
-                DeliverVoiceLine(pending, pending.original, false);
+                // Also a voice-queue delivery: the latch was written when it was queued, so
+                // passing it through the latch again would swallow the fallback line.
+                DeliverVoiceLine(pending, pending.original, true);
                 continue;
             }
             ++itr;
