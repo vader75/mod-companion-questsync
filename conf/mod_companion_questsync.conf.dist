@@ -481,3 +481,31 @@ CompanionQuestSync.HeartbeatSeconds = 300
 #        queue lines; 3 adds notice internals. Leave off in normal play.
 CompanionQuestSync.Debug = 0
 
+#
+#    Companion voice (experimental)
+#        Reword the companion's whisper in its own voice through a local language model
+#        (Ollama, plain HTTP). Display-only: the model is handed the sentence the module
+#        already built and may only reword it; every failure, timeout or rejected reply
+#        falls back to the original sentence unchanged. Map-pin clears, the addon wire
+#        protocol, live trade instructions and replies to explicit commands are never
+#        sent to the model.
+#        Requires an Ollama server (default http://127.0.0.1:11434). The realm portal can
+#        load the model with worldserver, warm it and unload it on stop.
+#        Default: 0 - a realm opts in.
+CompanionQuestSync.Voice.Enable = 0
+#    Ollama base URL. Plain http:// only - the request never leaves this machine unless
+#    you point it at another host.
+CompanionQuestSync.Voice.Endpoint = "http://127.0.0.1:11434"
+#    Model tag, as Ollama knows it (ollama list). Small enough for the GPU sharing the
+#    game client: qwen2.5:3b is the tested default.
+CompanionQuestSync.Voice.Model = "qwen2.5:3b"
+#    Per-request HTTP timeout in milliseconds (250-15000). A late reply never holds a
+#    whisper past its timeout: the original sentence is spoken instead.
+CompanionQuestSync.Voice.TimeoutMs = 3000
+#    Ollama keep_alive sent with every request - how long the model stays loaded after
+#    the last whisper when the portal is not managing it ("5m", "30m", "0" = unload now).
+CompanionQuestSync.Voice.KeepAlive = "5m"
+#    Most whispers waiting for or inside a rewrite at once (1-16). Beyond this the
+#    original sentence goes out immediately instead of queueing.
+CompanionQuestSync.Voice.MaxPending = 4
+

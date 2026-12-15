@@ -64,6 +64,15 @@ extern DBCStorage<AreaTableEntry> sAreaTableStore;
 #include "GridNotifiersImpl.h"
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <mutex>
+#include <thread>
+// Companion voice (CompanionVoice.inc): a blocking HTTP client for one worker thread.
+#include <boost/asio/connect.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
 #include "ObjectAccessor.h"
 #include "ObjectGuid.h"
 #include "Player.h"
@@ -205,6 +214,15 @@ namespace
         bool pbSyncQuestWithPlayer = true;    // Playerbots.SyncQuestWithPlayer
         bool pbDropObsoleteQuests = true;     // Playerbots.DropObsoleteQuests
         std::string pbAutoPickReward = "yes"; // Playerbots.AutoPickReward
+
+        // Companion voice (CompanionVoice.inc): optional LLM rewording of companion whispers.
+        // Off by default - a realm opts in, and every failure falls back to the canned line.
+        bool voiceEnable       = false;
+        std::string voiceEndpoint = "http://127.0.0.1:11434";  // Ollama base URL (plain HTTP)
+        std::string voiceModel = "qwen2.5:3b";                 // model the portal loads and warms
+        uint32 voiceTimeoutMs  = 3000;                          // per-request HTTP timeout
+        std::string voiceKeepAlive = "5m";                      // Ollama keep_alive after each call
+        uint32 voiceMaxPending = 4;                             // queued + in-flight rewrites, capped
     };
 
     SyncSettings g_cfg;
@@ -561,7 +579,11 @@ namespace
     WorldObject* FindReadyQuestEnder(Player* bot, Quest const* quest);
     bool SayToOwner(Player* bot, Player* owner, std::string const& text, uint32 minGap = 45,
                     uint32 validWhileMissing = 0, bool handIn = false, uint64 tradeNoticeId = 0,
-                    ObjectGuid readyGiver = ObjectGuid::Empty);
+                    ObjectGuid readyGiver = ObjectGuid::Empty, bool voiced = false);
+    // Companion voice (CompanionVoice.inc): eligibility gate and the async rewrite queue.
+    bool VoiceEligible(Player* bot, Player* owner, std::string const& text, uint32 ownerGuid, uint64 tradeNoticeId);
+    bool QueueVoiceRewrite(Player* bot, Player* owner, std::string const& text, uint32 minGap,
+                           uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver);
     static uint16 FindFreeBagPos(Player* bot, Item const* item);
     std::map<uint32, std::set<uint32>> g_repairing;       // bot guid -> quests being re-collected
     std::unordered_map<uint32, uint32> g_positionNoticeAt;  // bot guid -> unix time
@@ -919,6 +941,14 @@ namespace
             sConfigMgr->GetOption<bool>("AiPlayerbot.DropObsoleteQuests", true, false), false);
         g_cfg.pbAutoPickReward = sConfigMgr->GetOption<std::string>("Playerbots.AutoPickReward",
             sConfigMgr->GetOption<std::string>("AiPlayerbot.AutoPickReward", "yes", false), false);
+
+        // Companion voice. Every key is read on boot and on .reload config, like the rest.
+        g_cfg.voiceEnable   = sConfigMgr->GetOption<bool>("CompanionQuestSync.Voice.Enable", false);
+        g_cfg.voiceEndpoint = sConfigMgr->GetOption<std::string>("CompanionQuestSync.Voice.Endpoint", "http://127.0.0.1:11434");
+        g_cfg.voiceModel    = sConfigMgr->GetOption<std::string>("CompanionQuestSync.Voice.Model", "qwen2.5:3b");
+        g_cfg.voiceTimeoutMs = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Voice.TimeoutMs", 3000), 250u, 15000u);
+        g_cfg.voiceKeepAlive = sConfigMgr->GetOption<std::string>("CompanionQuestSync.Voice.KeepAlive", "5m");
+        g_cfg.voiceMaxPending = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Voice.MaxPending", 4), 1u, 16u);
 
         if (g_cfg.intervalSeconds < 5)
             g_cfg.intervalSeconds = 5;
@@ -3098,9 +3128,16 @@ namespace
     /// player can act on. Unthrottled per-quest whispering is what makes a rough
     /// levelling session feel like an error console.
     bool SayToOwner(Player* bot, Player* owner, std::string const& text, uint32 minGap,
-                    uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver)
+                    uint32 validWhileMissing, bool handIn, uint64 tradeNoticeId, ObjectGuid readyGiver, bool voiced)
     {
         if (!owner || !owner->GetSession())
+            return false;
+
+        // Companion voice: when enabled, the model rewords the line on a worker thread and
+        // delivery comes back through this same function with `voiced` set. Queueing here keeps
+        // the rate limit, the fairness queue and every staleness check exactly as they were.
+        if (!voiced && VoiceEligible(bot, owner, text, owner->GetGUID().GetCounter(), tradeNoticeId) &&
+            QueueVoiceRewrite(bot, owner, text, minGap, validWhileMissing, handIn, tradeNoticeId, readyGiver))
             return false;
 
         // With several companions the player cannot tell who is speaking, so the name
@@ -10703,6 +10740,7 @@ namespace
 #include "CombatTactics.inc"
 #include "QuestHunt.inc"
 #include "CompanionOptions.inc"
+#include "CompanionVoice.inc"
 #include "PoolStock.inc"
 
     /// The mod-playerbots settings this module's correctness depends on, checked on
@@ -10774,6 +10812,7 @@ public:
     void OnUpdate(uint32 diff) override
     {
         ApplyDeliveryReceipts(); // a core-accepted transaction may finish after disable
+        UpdateCompanionVoice(); // deliver rewrites / time them out on the world tick
         _tacticsAccumulator += diff;
         if (_tacticsAccumulator >= 2000)
         {
