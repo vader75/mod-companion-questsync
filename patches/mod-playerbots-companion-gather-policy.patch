@@ -1,0 +1,44 @@
+diff --git a/src/Bot/PlayerbotGatherPolicy.h b/src/Bot/PlayerbotGatherPolicy.h
+new file mode 100644
+index 00000000..48cfc08a
+--- /dev/null
++++ b/src/Bot/PlayerbotGatherPolicy.h
+@@ -0,0 +1,15 @@
++#ifndef PLAYERBOTS_GATHER_POLICY_H
++#define PLAYERBOTS_GATHER_POLICY_H
++
++class Player;
++
++namespace Playerbots
++{
++// Optional process-lifetime provider, registered while module scripts load.
++// The callback must be thread-safe; false keeps the bot's gathering nodes out
++// of the loot lanes (a node is never a loot target, whatever its skill).
++using GatherVeto = bool (*)(Player* bot);
++inline GatherVeto AllowGatheringNode = nullptr;
++}
++
++#endif
+diff --git a/src/Mgr/Item/LootObjectStack.cpp b/src/Mgr/Item/LootObjectStack.cpp
+index 9859eab8..7301ffd2 100644
+--- a/src/Mgr/Item/LootObjectStack.cpp
++++ b/src/Mgr/Item/LootObjectStack.cpp
+@@ -9,6 +9,7 @@
+ #include "LootMgr.h"
+ #include "Object.h"
+ #include "ObjectAccessor.h"
++#include "PlayerbotGatherPolicy.h"
+ #include "Playerbots.h"
+ #include "Unit.h"
+ 
+@@ -359,6 +360,10 @@ bool LootObject::IsLootPossible(Player* bot)
+ 
+         bool const gatheringObject = requirement.SkillId == SKILL_HERBALISM || requirement.SkillId == SKILL_MINING ||
+                                      requirement.SkillId == SKILL_SKINNING || requirement.SkillId == SKILL_ENGINEERING;
++        // A module may declare the bot a non-gatherer (mod-companion-questsync's
++        // ProfessionNoGather 2): the node is never a loot target, whatever the skill.
++        if (gatheringObject && Playerbots::AllowGatheringNode && !Playerbots::AllowGatheringNode(bot))
++            return false;
+         Player* master = botAI->GetMaster();
+         bool const hasActivePlayerMaster = master && !GET_PLAYERBOT_AI(master);
+         if (gatheringObject && !hasActivePlayerMaster)

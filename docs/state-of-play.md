@@ -149,12 +149,25 @@ module, so they now live in `docs/` here.
   gathering stock left in the bags is retired with the skill: the tidy pass keeps none of it
   and hands it to the vendor (or the mail) once the pack runs tight. Gathering stays fully
   reversible: a flip back to mode 0 re-arms the gather strategy within one pass, re-grants a
-  missing tool, resumes the zone catch-up, and stops stripping nodes from the loot stacks -
+  missing tool, resumes the zone catch-up, and lets its nodes back into the loot lanes -
   only the skill caps keep what mode 2 raised, and gathered progress is never demoted. A flip
   into mode 2 takes effect at the level each companion already is (the per-level teach latch is
   cleared so the next pass re-teaches). Mode 1 logs what mode 2 would do (at `Debug 2`, and only
   while a raise is pending) and changes nothing of what mode 2 would change — gathering continues
   as in mode 0.
+- **No-gather nodes (16 Dec 2026) — why they kept being picked** — removing the gather
+  strategy never stopped node gathering on its own: the default `loot` strategy's `add all loot`
+  still scans `nearest game objects` and queues every node, and `LootObject::IsLootPossible`
+  blesses any node whose skill the bot has — which mode 2 raises to the cap. The old fallback (a
+  2-second pass stripping node guids from each companion's loot stack) never matched either:
+  `LootObject::Refresh` leaves `skillId` at `SKILL_NONE` for game objects, so the probe's
+  `skillId` check was always false. It is replaced by a per-bot veto: the module patches
+  mod-playerbots (`patches/mod-playerbots-companion-gather-policy.patch`, adding
+  `src/Bot/PlayerbotGatherPolicy.h` and the gate in `LootObjectStack.cpp`) and registers
+  `AllowCompanionGatheringNode` at script load, so for a controlled companion in mode 2 a node
+  fails `IsLootPossible` and is never a loot target — no stack entry, no approach, no cast.
+  Random bots and non-companions pass untouched. The pipeline applies the patch as required;
+  the module `#error`s if `MOD_PLAYERBOTS` is defined without it.
 - **`ProduceIntervalSeconds` (180, floor 30) / `ProduceMaxPerInterval` (4, 0 = uncapped) /
   `ProduceCombatFirst` (1)** — the quiet craft's cadence, budget and ordering. The interval
   replaces the hardcoded 180 s; the budget counts items across every product in one pass (the

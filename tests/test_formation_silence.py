@@ -29,7 +29,7 @@ class SilentFormation(unittest.TestCase):
         self.assertIn("ai->HandleCommand(CHAT_MSG_WHISPER, \"formation \" + name, owner);", body)
 
     def test_the_pass_uses_the_silent_setter(self):
-        body = SOURCE.split("void ApplyFormation(Player* owner)", 1)[1].split("void StripGatheringLootFor", 1)[0]
+        body = SOURCE.split("void ApplyFormation(Player* owner)", 1)[1].split('#include "CombatTactics.inc"', 1)[0]
         self.assertIn("SetCompanionFormation(ai, owner, target)", body)
         self.assertNotIn('"formation " + target', body)
 
@@ -39,7 +39,7 @@ class SilentFormation(unittest.TestCase):
     def test_the_change_guard_is_still_there(self):
         # Silence must not turn into re-asserting every pass: Load on a bot already in that
         # formation still costs a strategy reconcile.
-        body = SOURCE.split("void ApplyFormation(Player* owner)", 1)[1].split("void StripGatheringLootFor", 1)[0]
+        body = SOURCE.split("void ApplyFormation(Player* owner)", 1)[1].split('#include "CombatTactics.inc"', 1)[0]
         self.assertIn("g_formationApplied", body)
         self.assertIn("continue;", body)
 

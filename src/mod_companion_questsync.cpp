@@ -87,7 +87,10 @@ extern DBCStorage<AreaTableEntry> sAreaTableStore;
 #include "AiObjectContext.h"  // the AI's own "current target", set before asking it to attack
 #include "Formations.h"       // set a companion's formation without the chat reply
 #include "Engine.h"
-#include "LootObjectStack.h" // strip gathering nodes from a bot's loot stack
+#if __has_include("PlayerbotGatherPolicy.h")
+#include "PlayerbotGatherPolicy.h"
+#define CQ_HAS_GATHER_POLICY
+#endif
 #include "ReachTargetActions.h"
 #include "Pet.h"             // pet autocasts: Growl and Torment are what taunt for us
 #include "SpellMgr.h"        // naming a pet ability we turn off
@@ -5382,30 +5385,28 @@ namespace
     }
 
 #ifdef MOD_PLAYERBOTS
-    /// The loot lanes re-arm gathering nodes on their own clock: "add all loot"
-    /// pulls every nearby game object, and LootObject blesses a node whenever the
-    /// bot has the skill - which no-gather mode guarantees. Strategy removal alone
-    /// therefore never stops the picking. This strips node entries from a bot's
-    /// loot stack so the pursuit triggers find nothing to chase. Re-added entries
-    /// are stripped again on the next clock tick; a companion standing directly on
-    /// a node may still finish one pick in the gap.
-    static void StripGatheringLoot(Player* bot)
+#if !defined(CQ_HAS_GATHER_POLICY)
+#error "mod-companion-questsync needs patches/mod-playerbots-companion-gather-policy.patch applied to mod-playerbots: ProfessionNoGather 2 keeps nodes out of the loot lanes through it"
+#endif
+    /// No-gather mode's gate on playerbots' loot lanes.
+    ///
+    /// Removing the gather strategy is not enough: the default "loot" strategy's
+    /// "add all loot" still offers every nearby game object to the loot stack, and
+    /// LootObject::IsLootPossible blesses any node whose skill the bot has - which
+    /// mode 2 raises to the tier cap. The gate sits inside IsLootPossible (through
+    /// the PlayerbotGatherPolicy.h hook of
+    /// patches/mod-playerbots-companion-gather-policy.patch), so the stack scan
+    /// finds nothing to pursue, nothing to approach and nothing to cast on.
+    /// Read per probe from the live config; bots the module does not control
+    /// (random bots) pass untouched.
+    bool AllowCompanionGatheringNode(Player* bot)
     {
+        if (!bot || g_cfg.professionNoGather < 2)
+            return true;
+
         PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
-        if (!ai || !ai->GetAiObjectContext())
-            return;
-
-        LootObjectStack* stack = ai->GetAiObjectContext()->GetValue<LootObjectStack*>("available loot")->Get();
-        GuidVector const nearby = ai->GetAiObjectContext()->GetValue<GuidVector>("nearest game objects")->Get();
-        if (!stack || nearby.empty())
-            return;
-
-        for (ObjectGuid guid : nearby)
-        {
-            LootObject const probe(bot, guid);
-            if (probe.skillId == SKILL_HERBALISM || probe.skillId == SKILL_MINING || probe.skillId == SKILL_SKINNING)
-                stack->Remove(guid);
-        }
+        Player* owner = ai ? ai->GetMaster() : nullptr;
+        return !IsControlledCompanion(bot, owner);
     }
 #endif
 
@@ -10755,28 +10756,6 @@ namespace
         }
     }
 
-    /// No-gather mode's answer to the loot lanes: strip gathering entries from every
-    /// summoned companion's loot stack, on the short clock in OnUpdate.
-    void StripGatheringLootFor(Player* owner)
-    {
-        if (!owner || !owner->IsInWorld())
-            return;
-
-        std::vector<uint32> bots;
-        if (!FindCompanions(owner->GetGUID().GetCounter(), bots))
-            return;
-
-        for (uint32 const botGuid : bots)
-        {
-            Player* bot = FindCompanionPlayer(botGuid);
-            if (!bot || !bot->IsInWorld() || !IsControlledCompanion(bot, owner))
-                continue;
-#ifdef MOD_PLAYERBOTS
-            StripGatheringLoot(bot);
-#endif
-        }
-    }
-
 #include "CombatTactics.inc"
 #include "QuestHunt.inc"
 #include "CompanionRest.inc"
@@ -10863,25 +10842,9 @@ public:
             UpdateCombatTactics();
         }
 #ifdef MOD_PLAYERBOTS
-        // No-gather mode: the loot lanes re-arm gathering nodes faster than the sync
-        // pass could catch, so the loot stacks get their own short clock.
-        if (g_cfg.enable && g_tableReady && g_cfg.professionNoGather >= 2)
-        {
-            _lootPurgeAccumulator += diff;
-            if (_lootPurgeAccumulator >= kLootPurgeMs)
-            {
-                _lootPurgeAccumulator = 0;
-                for (auto const& pair : sWorldSessionMgr->GetAllSessions())
-                {
-                    WorldSession* session = pair.second;
-                    if (!session || IsBotSession(session))
-                        continue;
-
-                    if (Player* player = session->GetPlayer(); player && player->IsInWorld())
-                        StripGatheringLootFor(player);
-                }
-            }
-        }
+        // No-gather mode needs no purge pass here: the loot lanes ask
+        // AllowCompanionGatheringNode (through PlayerbotGatherPolicy.h) for every
+        // node probe, so a node is never a loot target for a no-gather companion.
 #endif
         if (!g_cfg.enable || !g_tableReady)
             return;
@@ -11187,14 +11150,11 @@ private:
     uint32 _accumulator = 0;
     uint32 _gatherAccumulator = 0;
     uint32 _tacticsAccumulator = 0;
-    uint32 _lootPurgeAccumulator = 0;
     uint32 _restAccumulator = 0;
 
     /// How often the gather step runs. Short enough that the companion is seen taking the
     /// object, long enough that a grid search for one spawn costs nothing.
     static constexpr uint32 kGatherTickMs = 2000;
-    /// How often no-gather mode strips gathering entries from the loot stacks.
-    static constexpr uint32 kLootPurgeMs = 2000;
     /// How often ManaRegenPercent tops up a resting companion's mana.
     static constexpr uint32 kRestTickMs = 1000;
     bool _announced = false;
@@ -14146,6 +14106,9 @@ void Addmod_companion_questsyncScripts()
 {
 #if defined(CQ_HAS_COMPANION_LOOT_POLICY) && defined(MOD_PLAYERBOTS)
     CompanionLootPolicy::VetoNewStack = ReserveCompanionLootSlot;
+#endif
+#if defined(CQ_HAS_GATHER_POLICY) && defined(MOD_PLAYERBOTS)
+    Playerbots::AllowGatheringNode = AllowCompanionGatheringNode;
 #endif
 #ifdef MOD_PLAYERBOTS_INITIALIZATION_POLICY_V1
     g_nativeInitializationVetoRegistered = Playerbots::RegisterInitializationVeto(DeferNativeBotInitialization);

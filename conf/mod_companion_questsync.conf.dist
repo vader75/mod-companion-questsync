@@ -398,8 +398,10 @@ CompanionQuestSync.GatherCatchUp = 1
 #    changes nothing of what mode 2 would change - gathering continues as in
 #    mode 0. 2 = the professions are established at the level's own tier ceiling
 #    without walking a node: both skills are set to the cap, no gather strategy is
-#    armed, no tools are granted, and every reagent a known recipe asks is granted
-#    in small stacks at craft time - the shopping trip, stood in for entirely. Raw
+#    armed, gathering nodes are never offered to the loot lanes (a per-companion gate
+#    inside playerbots' loot target check), no tools are granted, and every reagent a
+#    known recipe asks is granted in small stacks at craft time - the shopping trip,
+#    stood in for entirely. Raw
 #    gathering stock (herbs, ores, stones, hides) left in the bags is retired with
 #    the skill: the tidy pass keeps none of it and hands it to the vendor - or
 #    posts it home when no merchant is near - once the pack runs tight. A flip

@@ -135,11 +135,8 @@ class ProfessionContract(unittest.TestCase):
 
     def test_flipping_gather_back_on_restores_every_piece(self):
         # the strategy reconcile re-arms both directions from one slot
-        slot = section("// A tool that failed to land once must not wait", "// Bags first: a pack that is nearly full")
+        slot = section("// A tool that failed to land once must not wait", "// Bags first: a pack is nearly full")
         self.assertIn('wantGather ? "+gather" : "-gather"', slot)
-        # the loot purge only runs while the mode is on: gather on means no stripping
-        self.assertIn("g_cfg.professionNoGather >= 2", section("void OnUpdate(uint32 diff) override", "uint32 _accumulator = 0;"))
-        self.assertIn("StripGatheringLootFor(player)", SOURCE)
         # the tool block: granted whenever the mode asks for gathering, never at mode 2
         tool = section("no-gather mode does not pick nodes up", "// raise the ceiling only")
         self.assertIn("g_cfg.professionNoGather < 2", tool)
@@ -148,6 +145,31 @@ class ProfessionContract(unittest.TestCase):
         self.assertIn("professionNoGather >= 2", catchup)
         # and the teach never demotes a skill: the ceiling is raised only
         self.assertIn("std::min<uint16>(cur, uint16(cap))", SOURCE)
+
+    def test_no_gather_mode_gates_the_loot_lanes_per_companion(self):
+        # removing the gather strategy is not enough: the default "loot" strategy's
+        # "add all loot" still offers every nearby game object, and LootObject blesses
+        # any node whose skill the bot has (mode 2 raises both to the cap). The gate
+        # sits inside playerbots' IsLootPossible, so the node is never a loot target.
+        gate = section("bool AllowCompanionGatheringNode(", "\n#endif")
+        self.assertIn("g_cfg.professionNoGather < 2", gate)
+        self.assertIn("Player* owner = ai ? ai->GetMaster() : nullptr;", gate)
+        self.assertIn("return !IsControlledCompanion(bot, owner);", gate)
+        # registered at script load, the same way the loot-reserve veto is
+        self.assertIn("Playerbots::AllowGatheringNode = AllowCompanionGatheringNode;", SOURCE)
+        # the old short-clock loot-stack purge is gone: IsLootPossible answers first
+        self.assertNotIn("StripGatheringLoot", SOURCE)
+        self.assertNotIn("kLootPurgeMs", SOURCE)
+        # the hook ships as a module patch that gates gathering nodes in IsLootPossible
+        patch = (Path(__file__).resolve().parents[1] / "patches" /
+                 "mod-playerbots-companion-gather-policy.patch").read_text(encoding="utf-8")
+        self.assertIn("src/Bot/PlayerbotGatherPolicy.h", patch)
+        self.assertIn("src/Mgr/Item/LootObjectStack.cpp", patch)
+        self.assertIn("inline GatherVeto AllowGatheringNode = nullptr;", patch)
+        self.assertIn("Playerbots::AllowGatheringNode && !Playerbots::AllowGatheringNode(bot)", patch)
+        # a build with playerbots but without the patch fails loudly instead of regressing
+        self.assertIn("CQ_HAS_GATHER_POLICY", SOURCE)
+        self.assertIn("#error", SOURCE)
 
 
 if __name__ == "__main__":
