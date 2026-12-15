@@ -221,7 +221,7 @@ namespace
         std::string voiceEndpoint = "http://127.0.0.1:11434";  // Ollama base URL (plain HTTP)
         std::string voiceModel = "qwen2.5:3b";                 // model the portal loads and warms
         uint32 voiceTimeoutMs  = 3000;                          // per-request HTTP timeout
-        std::string voiceKeepAlive = "5m";                      // Ollama keep_alive after each call
+        std::string voiceKeepAlive = "30m";                     // Ollama keep_alive after each call
         uint32 voiceMaxPending = 4;                             // queued + in-flight rewrites, capped
     };
 
@@ -947,7 +947,7 @@ namespace
         g_cfg.voiceEndpoint = sConfigMgr->GetOption<std::string>("CompanionQuestSync.Voice.Endpoint", "http://127.0.0.1:11434");
         g_cfg.voiceModel    = sConfigMgr->GetOption<std::string>("CompanionQuestSync.Voice.Model", "qwen2.5:3b");
         g_cfg.voiceTimeoutMs = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Voice.TimeoutMs", 3000), 250u, 15000u);
-        g_cfg.voiceKeepAlive = sConfigMgr->GetOption<std::string>("CompanionQuestSync.Voice.KeepAlive", "5m");
+        g_cfg.voiceKeepAlive = sConfigMgr->GetOption<std::string>("CompanionQuestSync.Voice.KeepAlive", "30m");
         g_cfg.voiceMaxPending = std::clamp(sConfigMgr->GetOption<uint32>("CompanionQuestSync.Voice.MaxPending", 4), 1u, 16u);
 
         if (g_cfg.intervalSeconds < 5)

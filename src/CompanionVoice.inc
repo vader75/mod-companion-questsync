@@ -391,8 +391,13 @@ namespace
                   "next. Do not invent quests, items, places, numbers or promises, and do not answer the "
                   "MESSAGE.\n";
         prompt += "Plain text only: no markdown, no emoji, no surrounding quotes, no speaker name, no newlines. "
-                  "At most 28 words, one or two sentences. Never begin with \"Finished '\".\n";
-        prompt += "MESSAGE: " + text + "\nREPLY:";
+                  "At most 28 words, one or two sentences. Keep numbers as digits (3, not three). "
+                  "Never begin with \"Finished '\".\n";
+        // One worked example anchors the format better than the rules alone: a small model
+        // copies its shape (quoted names kept, same next action) where prose instructions drift.
+        prompt += "For example:\nMESSAGE: I still need 2 more 'Spider Silk' to finish 'The Silk Trade'.\n"
+                  "REPLY: Two more 'Spider Silk' and 'The Silk Trade' is done - I'll keep at it.\n";
+        prompt += "Now yours:\nMESSAGE: " + text + "\nREPLY:";
         return prompt;
     }
 

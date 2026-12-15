@@ -503,8 +503,9 @@ CompanionQuestSync.Voice.Model = "qwen2.5:3b"
 #    whisper past its timeout: the original sentence is spoken instead.
 CompanionQuestSync.Voice.TimeoutMs = 3000
 #    Ollama keep_alive sent with every request - how long the model stays loaded after
-#    the last whisper when the portal is not managing it ("5m", "30m", "0" = unload now).
-CompanionQuestSync.Voice.KeepAlive = "5m"
+#    the last whisper when the portal is not managing it ("30m" keeps it resident with the
+#    realm; "5m" lets it idle out; "0" unloads right away).
+CompanionQuestSync.Voice.KeepAlive = "30m"
 #    Most whispers waiting for or inside a rewrite at once (1-16). Beyond this the
 #    original sentence goes out immediately instead of queueing.
 CompanionQuestSync.Voice.MaxPending = 4

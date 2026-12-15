@@ -23,14 +23,14 @@ class CompanionVoiceContract(unittest.TestCase):
         self.assertIn('GetOption<std::string>("CompanionQuestSync.Voice.Endpoint", "http://127.0.0.1:11434")', SOURCE)
         self.assertIn('GetOption<std::string>("CompanionQuestSync.Voice.Model", "qwen2.5:3b")', SOURCE)
         self.assertIn('GetOption<uint32>("CompanionQuestSync.Voice.TimeoutMs", 3000)', SOURCE)
-        self.assertIn('GetOption<std::string>("CompanionQuestSync.Voice.KeepAlive", "5m")', SOURCE)
+        self.assertIn('GetOption<std::string>("CompanionQuestSync.Voice.KeepAlive", "30m")', SOURCE)
         self.assertIn('GetOption<uint32>("CompanionQuestSync.Voice.MaxPending", 4)', SOURCE)
         for key, value in (
             ("CompanionQuestSync.Voice.Enable", "0"),
             ("CompanionQuestSync.Voice.Endpoint", '"http://127.0.0.1:11434"'),
             ("CompanionQuestSync.Voice.Model", '"qwen2.5:3b"'),
             ("CompanionQuestSync.Voice.TimeoutMs", "3000"),
-            ("CompanionQuestSync.Voice.KeepAlive", '"5m"'),
+            ("CompanionQuestSync.Voice.KeepAlive", '"30m"'),
             ("CompanionQuestSync.Voice.MaxPending", "4"),
         ):
             self.assertIn(f"{key} = {value}", CONF)

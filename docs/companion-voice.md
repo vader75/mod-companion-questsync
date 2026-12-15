@@ -31,7 +31,10 @@ or produces something unacceptable, the original sentence is spoken instead.
 
 A reply is rejected (and the original spoken) when it is empty, has a newline, is over 320
 characters, begins with a protected prefix, loses the single-quoted quest/item names the
-original had, or is less than a quarter of the original's length.
+original had, or is less than a quarter of the original's length. The prompt includes one
+worked example and asks for digits (`3`, not `three`): measured against `qwen2.5:3b` on the
+build machine, the rules alone let the model drop quoted names and answer the line instead,
+while the example kept the quoted names and the next action.
 
 ## Configuration
 
@@ -44,7 +47,7 @@ All keys live in `configs/modules/mod_companion_questsync.conf` and are read on 
 | `CompanionQuestSync.Voice.Endpoint` | `http://127.0.0.1:11434` | Ollama base URL (plain HTTP only). |
 | `CompanionQuestSync.Voice.Model` | `qwen2.5:3b` | Model tag Ollama serves. |
 | `CompanionQuestSync.Voice.TimeoutMs` | `3000` | Per-request timeout, 250-15000 ms. |
-| `CompanionQuestSync.Voice.KeepAlive` | `5m` | `keep_alive` sent to Ollama with each request. |
+| `CompanionQuestSync.Voice.KeepAlive` | `30m` | `keep_alive` sent to Ollama with each request; keeps the model resident while the realm runs. |
 | `CompanionQuestSync.Voice.MaxPending` | `4` | Cap on queued + in-flight rewrites (1-16). |
 
 `CompanionQuestSync.Debug = 2` logs each accepted rewrite (`... says: <new> (was: <old>)`) and
