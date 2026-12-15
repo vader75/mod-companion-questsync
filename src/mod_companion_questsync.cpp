@@ -8,7 +8,7 @@
  *
  * Why this exists
  * ---------------
- * mod-playerbots already syncs COMPLETION one way (AiPlayerbot.SyncQuestWithPlayer:
+ * mod-playerbots already syncs COMPLETION one way (Playerbots.SyncQuestWithPlayer:
  * a bot's copy of a quest is force-completed once the master's is complete), and
  * it auto-accepts a quest the master explicitly SHARES from the quest log. What
  * is missing is anything that:
@@ -198,6 +198,13 @@ namespace
         bool mailHome          = true;    // curated mailbox fallback
         std::string bindingTable = "cq_bindings";   // this module's own table
         std::string poolTable    = "cq_pool";       // this module's own ledger
+
+        // mod-playerbots' own playerbots.conf settings this module's behaviour depends on.
+        // Read-only mirrors: the module warns about them (SyncQuestWithPlayer, AutoPickReward)
+        // or adapts to them (DropObsoleteQuests), and never writes them.
+        bool pbSyncQuestWithPlayer = true;    // Playerbots.SyncQuestWithPlayer
+        bool pbDropObsoleteQuests = true;     // Playerbots.DropObsoleteQuests
+        std::string pbAutoPickReward = "yes"; // Playerbots.AutoPickReward
     };
 
     SyncSettings g_cfg;
@@ -899,6 +906,16 @@ namespace
             sConfigMgr->GetOption<uint8>("CompanionQuestSync.PoolAccountType", 2);
         g_cfg.poolAutoStock =
             sConfigMgr->GetOption<bool>("CompanionQuestSync.PoolAutoStock", false);
+
+        // mod-playerbots' own knobs that decide how the companion's quest log behaves.
+        // Current mod-playerbots reads them under the "Playerbots." prefix; older
+        // revisions used "AiPlayerbot.", so that name is the fallback default.
+        g_cfg.pbSyncQuestWithPlayer = sConfigMgr->GetOption<bool>("Playerbots.SyncQuestWithPlayer",
+            sConfigMgr->GetOption<bool>("AiPlayerbot.SyncQuestWithPlayer", true));
+        g_cfg.pbDropObsoleteQuests = sConfigMgr->GetOption<bool>("Playerbots.DropObsoleteQuests",
+            sConfigMgr->GetOption<bool>("AiPlayerbot.DropObsoleteQuests", true));
+        g_cfg.pbAutoPickReward = sConfigMgr->GetOption<std::string>("Playerbots.AutoPickReward",
+            sConfigMgr->GetOption<std::string>("AiPlayerbot.AutoPickReward", "yes"));
 
         if (g_cfg.intervalSeconds < 5)
             g_cfg.intervalSeconds = 5;
@@ -10669,6 +10686,41 @@ namespace
 #include "CompanionOptions.inc"
 #include "PoolStock.inc"
 
+    /// The mod-playerbots settings this module's correctness depends on, checked on
+    /// every config load (boot and .reload config). The module mirrors them from
+    /// playerbots.conf; it never writes them, so the only honest lever is to say so.
+    ///
+    /// - SyncQuestWithPlayer: left on, playerbots force-completes a companion's
+    ///   quest copy at the giver without checking delivered items, skips the
+    ///   interaction-range check, and defers master quest items - the stranded
+    ///   delivery copy this module's repair exists to undo, and a tug-of-war with
+    ///   its own completion sync.
+    /// - DropObsoleteQuests: handled where grey quests are refused (the module
+    ///   mirrors them when playerbots' cleaner is off).
+    /// - AutoPickReward: module-driven hand-ins choose the reward themselves
+    ///   (StatsWeightCalculator, the scoring playerbots itself uses), so "no"/"ask"
+    ///   does not change what a companion keeps at a module turn-in.
+    void WarnPlayerbotsCoupling(bool reload)
+    {
+        static bool s_warned = false;
+        if (!g_cfg.enable || (s_warned && !reload))
+            return;
+        s_warned = true;
+
+        if (g_cfg.pbSyncQuestWithPlayer)
+            LOG_WARN("server.loading",
+                     "[CompanionQuestSync] Playerbots.SyncQuestWithPlayer is on: mod-playerbots will complete "
+                     "companion quest copies at the quest giver without checking delivered items and skip the "
+                     "interaction-range check. Set Playerbots.SyncQuestWithPlayer = 0 in playerbots.conf so this "
+                     "module's completion sync and delivery-quest repair govern the companion's log.");
+
+        if (g_cfg.pbAutoPickReward != "yes" && g_cfg.handInMode != 0)
+            LOG_INFO("server.loading",
+                     "[CompanionQuestSync] Playerbots.AutoPickReward = {}: module hand-ins still choose the reward "
+                     "themselves (by the companion's stat weights). Set Playerbots.AutoPickReward = yes, or "
+                     "HandInMode = 0 to let playerbots own the choice.", g_cfg.pbAutoPickReward);
+    }
+
 class CompanionQuestSyncWorldScript : public WorldScript
 {
 public:
@@ -10939,6 +10991,7 @@ private:
     void Refresh(bool reload)
     {
         LoadSettings();
+        WarnPlayerbotsCoupling(reload);
         g_custodyReady = false;
         g_starterBagsReady = false;
         g_ownerBagTable = false;

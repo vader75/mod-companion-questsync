@@ -1,0 +1,61 @@
+"""mod-playerbots settings the module mirrors, and the loot intake rule tied to them.
+
+The module depends on three playerbots.conf settings (SyncQuestWithPlayer,
+DropObsoleteQuests, AutoPickReward) and reads them under the current Playerbots.
+prefix with the older AiPlayerbot. name as the fallback default. It never writes
+them: it warns at boot about the two it cannot compensate for, and mirrors grey
+quests when playerbots' obsolete-quest cleaner is switched off.
+"""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = (ROOT / "src" / "mod_companion_questsync.cpp").read_text(encoding="utf-8")
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+CONF = (ROOT / "conf" / "mod_companion_questsync.conf.dist").read_text(encoding="utf-8")
+
+
+def load_settings():
+    return SOURCE.split("void LoadSettings()", 1)[1].split("// The table names are interpolated", 1)[0]
+
+
+def warning():
+    return SOURCE.split("void WarnPlayerbotsCoupling(bool reload)", 1)[1].split(
+        "class CompanionQuestSyncWorldScript", 1)[0]
+
+
+class PlayerbotsCoupling(unittest.TestCase):
+    def test_reads_the_playerbots_keys_with_the_legacy_prefix_as_fallback(self):
+        settings = load_settings()
+        for key in ("SyncQuestWithPlayer", "DropObsoleteQuests", "AutoPickReward"):
+            self.assertIn(f'"Playerbots.{key}"', settings)
+            self.assertIn(f'"AiPlayerbot.{key}"', settings)
+
+    def test_sync_quest_with_player_is_warned_about_on_every_config_load(self):
+        body = warning()
+        self.assertIn("g_cfg.pbSyncQuestWithPlayer", body)
+        self.assertIn("Playerbots.SyncQuestWithPlayer", body)
+        self.assertIn('LOG_WARN("server.loading"', body)
+        self.assertIn("Set Playerbots.SyncQuestWithPlayer = 0", body)
+        self.assertIn("s_warned && !reload", body)
+        refresh = SOURCE.split("void Refresh(bool reload)", 1)[1].split("g_custodyReady = false;", 1)[0]
+        self.assertIn("LoadSettings();", refresh)
+        self.assertIn("WarnPlayerbotsCoupling(reload);", refresh)
+
+    def test_auto_pick_reward_is_noted_only_when_module_hand_ins_are_on(self):
+        body = warning()
+        self.assertIn('g_cfg.pbAutoPickReward != "yes" && g_cfg.handInMode != 0', body)
+        self.assertIn("Playerbots.AutoPickReward", body)
+
+    def test_docs_name_the_current_playerbots_prefix(self):
+        self.assertIn("Playerbots.SyncQuestWithPlayer = 0", README)
+        self.assertNotIn("AiPlayerbot.SyncQuestWithPlayer = 0", README)
+        self.assertIn("Playerbots.DropObsoleteQuests", README)
+        self.assertIn("Playerbots.AutoPickReward", README)
+        self.assertIn("Playerbots.SyncQuestWithPlayer", CONF)
+        self.assertIn("Playerbots.DropObsoleteQuests", CONF)
+        self.assertIn("Playerbots.AutoPickReward", CONF)
+
+
+if __name__ == "__main__":
+    unittest.main()

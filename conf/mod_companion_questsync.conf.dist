@@ -8,6 +8,21 @@
 # Companion trade offers require the AzerothCore guard patch; named supply
 # orders also require the receipt patch. See the repository README.
 #
+#    Settings this module reads from playerbots.conf (read-only, never writes them)
+#        Playerbots.SyncQuestWithPlayer  0 expected: with 1, playerbots force-
+#                                        completes companion copies at the giver
+#                                        without checking delivered items and skips
+#                                        the interaction-range check. The module
+#                                        logs a warning at boot if it is on.
+#        Playerbots.DropObsoleteQuests   1 = grey outgrown quests are refused (the
+#                                        playerbots cleaner would drop them);
+#                                        0 = they are mirrored like any other.
+#        Playerbots.AutoPickReward       yes expected; any other value is noted at
+#                                        boot because module hand-ins choose their
+#                                        own reward (by stat weights).
+#        Older playerbots revisions use the AiPlayerbot. prefix; the module reads
+#        that name when the Playerbots. key is absent.
+#
 #    CompanionQuestSync.Enable
 #        1 = the module is active at all (command included).
 #        0 = fully inert; nothing is read and no command is registered.
