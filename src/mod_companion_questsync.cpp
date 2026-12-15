@@ -910,12 +910,15 @@ namespace
         // mod-playerbots' own knobs that decide how the companion's quest log behaves.
         // Current mod-playerbots reads them under the "Playerbots." prefix; older
         // revisions used "AiPlayerbot.", so that name is the fallback default.
+        // showLogs = false on both reads: the legacy key is absent from every current
+        // install, and asking for it must not print "Missing property AiPlayerbot.*"
+        // into the boot log.
         g_cfg.pbSyncQuestWithPlayer = sConfigMgr->GetOption<bool>("Playerbots.SyncQuestWithPlayer",
-            sConfigMgr->GetOption<bool>("AiPlayerbot.SyncQuestWithPlayer", true));
+            sConfigMgr->GetOption<bool>("AiPlayerbot.SyncQuestWithPlayer", true, false), false);
         g_cfg.pbDropObsoleteQuests = sConfigMgr->GetOption<bool>("Playerbots.DropObsoleteQuests",
-            sConfigMgr->GetOption<bool>("AiPlayerbot.DropObsoleteQuests", true));
+            sConfigMgr->GetOption<bool>("AiPlayerbot.DropObsoleteQuests", true, false), false);
         g_cfg.pbAutoPickReward = sConfigMgr->GetOption<std::string>("Playerbots.AutoPickReward",
-            sConfigMgr->GetOption<std::string>("AiPlayerbot.AutoPickReward", "yes"));
+            sConfigMgr->GetOption<std::string>("AiPlayerbot.AutoPickReward", "yes", false), false);
 
         if (g_cfg.intervalSeconds < 5)
             g_cfg.intervalSeconds = 5;

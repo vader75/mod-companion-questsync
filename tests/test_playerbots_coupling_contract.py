@@ -27,9 +27,18 @@ def warning():
 class PlayerbotsCoupling(unittest.TestCase):
     def test_reads_the_playerbots_keys_with_the_legacy_prefix_as_fallback(self):
         settings = load_settings()
-        for key in ("SyncQuestWithPlayer", "DropObsoleteQuests", "AutoPickReward"):
-            self.assertIn(f'"Playerbots.{key}"', settings)
-            self.assertIn(f'"AiPlayerbot.{key}"', settings)
+        for line in ('"Playerbots.SyncQuestWithPlayer",',
+                     '"AiPlayerbot.SyncQuestWithPlayer", true, false), false);',
+                     '"Playerbots.DropObsoleteQuests",',
+                     '"AiPlayerbot.DropObsoleteQuests", true, false), false);',
+                     '"Playerbots.AutoPickReward",',
+                     '"AiPlayerbot.AutoPickReward", "yes", false), false);'):
+            self.assertIn(line, settings)
+        # Quiet reads: a missing legacy key must not print "Missing property AiPlayerbot.*".
+        self.assertNotIn('"AiPlayerbot.SyncQuestWithPlayer", true)',
+                         settings)
+        self.assertNotIn('"AiPlayerbot.DropObsoleteQuests", true)', settings)
+        self.assertNotIn('"AiPlayerbot.AutoPickReward", "yes")', settings)
 
     def test_sync_quest_with_player_is_warned_about_on_every_config_load(self):
         body = warning()
