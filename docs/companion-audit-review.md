@@ -51,3 +51,27 @@ in source before it was written down.
 
 Deferred on purpose: nothing else from the read; no new feature is proposed until the
 above land.
+
+## Resolution — 16 Dec 2026 (all 14 items fixed)
+
+| # | Fixed as | Where |
+|---|---|---|
+| 1 | `if (bot)` guards the spellbook probe; offline companions print no gap-closer line | `src/mod_companion_questsync.cpp` inspect |
+| 2 | Shared `GroupedForQuestSync(owner, bot)` predicate; the sweep and both instant hooks (accept, abandon) use it, so `RequireGrouped` cannot be bypassed by an instant accept | `src/mod_companion_questsync.cpp`, `ResolveCompanion` + hooks |
+| 3 | ONE patch documented: `patches/azerothcore-trade-offer.patch` (guard + receipt); Guard-only row dropped; the two tests read that file and the accept assertion matches the armed-token guard | `README.md`, `tests/test_inventory_audit.py`, `tests/test_trade_safety_contract.py` |
+| 4 | Contract tests refreshed to current source (`GetSpellHistory()->AddCooldown/ResetCooldown`, `IsBotSession(...)`, new `GrantCraftReagents` signature, `worldport-probe` hooks) | `tests/test_*` |
+| 5 | Preflight (readiness on grant-aware reagents, cast/movement, bag room, trade start) runs before `GrantCraftReagents`; `GrantCraftReagents` records what it stored and `RevokeGrantedReagents` removes exactly that on a failed re-check, then the trade is cancelled | `src/mod_companion_questsync.cpp`, `src/SupplyPicker.inc` |
+| 6 | `rowSize > 512`, `rows > 10000`, header read state and per-row `gcount()` are checked; truncation logs and stops | `src/mod_companion_questsync.cpp` `LoadWorldMapAreas` |
+| 7 | Duplicate comment now says `Default: auto` | `conf/mod_companion_questsync.conf.dist` |
+| 8 | Name lookup is async with a `steady_timer` deadline of the same `timeoutMs`; a stalled DNS answer fails the job instead of parking the worker | `src/CompanionVoice.inc` |
+| 9 | Standing rest requires same map and `IsWithinDistInMap(owner, 40)`; seated drink/eat path unchanged | `src/CompanionRest.inc` |
+| 10 | Behaviour kept; README + `docs/companion-quest-hunt.md` now say the owner's log counts too | `README.md`, `docs/companion-quest-hunt.md` |
+| 11 | Formation click only sends; the server's `Formation` line drives the highlight | `addon/CompanionSync/UI.lua` |
+| 12 | Release sends with the selected name even when the roster is stale; duplicate-click window kept; release button stays enabled | `Core.lua`, `UI.lua` |
+| 13 | `G.CanSendCommand()` / `G.CommandWindow()` (90 s floor) gate outgoing commands; message says "has not answered yet - try again in a moment." | `addon/CompanionSync/Core.lua` |
+| 14 | `lupa` documented in AGENTS.md and installed for the test interpreter | `AGENTS.md` |
+
+Verification: `python -B -m unittest discover -s tests` = 493 tests, 13 skipped, OK;
+`addon/CompanionSync/test_parse.py` 15/15; `tests/lua_sandbox.py` PASS; contract tests added
+for each new rule (inspect null guard, grouped hooks, supply preflight/revoke, formation click,
+command window, rest range). Worldserver rebuilt and the new DBC messages found in the exe.
