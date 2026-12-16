@@ -23,9 +23,9 @@ On a companion's card, below **Engage**, use **Tank First** to keep melee DPS fr
 
 ### Let a companion hunt its own quest
 
-Below **Engage**, **Hunt** decides whether a companion may start a fight its own quest log still needs, and **Reach** says how far it will look. **Default** inherits the realm's `QuestHunt` setting; **Reach: Realm** inherits `QuestHuntRadius`.
+Below **Engage**, **Hunt** decides whether a companion may start a fight its own quest log (or yours) still needs, and **Reach** says how far it will look. **Default** inherits the realm's `QuestHunt` setting; **Reach: Realm** inherits `QuestHuntRadius`.
 
-The rule is narrow on purpose. A companion only takes a creature that is still owed kill credit for one of its unfinished quests, or one that drops a quest item it is still short of - and only outdoors, on your map, with both of you alive, grouped and out of combat. Bosses, critters, civilians and quest givers are never hunted, nothing is pulled in an instance, and **Engage: never** overrides the switch entirely. The reach is also a leash: the companion has to stay within it plus ten yards of you, so it cannot wander off alone. When it finds something it says so once per kind of prey and goes, rather than narrating the fight.
+The rule is narrow on purpose. A companion only takes a creature that is still owed kill credit for one of its own unfinished quests (or one of yours - the owner's log counts too), or one that drops a quest item it (or you) is still short of - and only outdoors, on your map, with both of you alive, grouped and out of combat. Bosses, critters, civilians and quest givers are never hunted, nothing is pulled in an instance, and **Engage: never** overrides the switch entirely. The reach is also a leash: the companion has to stay within it plus ten yards of you, so it cannot wander off alone. When it finds something it says so once per kind of prey and goes, rather than narrating the fight.
 
 This is the one case where a companion chooses a target you did not: it is the answer to "finish your own quests while I stand here", not a broader aggressive stance. `.companionsync hunt <name> on` and `.companionsync hunt reach <name> 25` do the same thing from chat, and `.companionsync inspect <name>` prints which answer a companion is actually governed by.
 
@@ -85,27 +85,19 @@ Keeper stock stays with the companion. The server can offer curated trades autom
    git clone https://github.com/vader75/mod-companion-questsync.git modules/mod-companion-questsync
    ```
 
-2. For companion trade offers, check and apply the [trade acceptance guard](patches/azerothcore-trade-offer-guard.patch) first, then the [trade commit receipt](patches/azerothcore-trade-offer-commit.patch). The optional [loot reserve patch](patches/azerothcore-companion-loot-reserve.patch) keeps the last eight slots from being used by new stacks of anything the companion's own AI would only vendor or auction (grey junk, unwanted white/green gear and trade goods) from non-skinnable corpses when `SellJunk` is on; quest items, upgrades, consumables, profession reagents and always-loot entries still land. It does not change existing inventory or vendor sales. From the AzerothCore source root, in a shell such as Bash or Git Bash:
+2. For companion trade offers, check and apply the [trade offer patch](patches/azerothcore-trade-offer.patch) - one patch carries both the acceptance guard and the commit receipt. The optional [loot reserve patch](patches/azerothcore-companion-loot-reserve.patch) keeps the last eight slots from being used by new stacks of anything the companion's own AI would only vendor or auction (grey junk, unwanted white/green gear and trade goods) from non-skinnable corpses when `SellJunk` is on; quest items, upgrades, consumables, profession reagents and always-loot entries still land. It does not change existing inventory or vendor sales. From the AzerothCore source root, in a shell such as Bash or Git Bash:
 
    ```sh
-   git apply --check modules/mod-companion-questsync/patches/azerothcore-trade-offer-guard.patch &&
-     git apply modules/mod-companion-questsync/patches/azerothcore-trade-offer-guard.patch
+   git apply --check modules/mod-companion-questsync/patches/azerothcore-trade-offer.patch &&
+     git apply modules/mod-companion-questsync/patches/azerothcore-trade-offer.patch
    ```
 
-   Once the guard is in place:
-
-   ```sh
-   git apply --check modules/mod-companion-questsync/patches/azerothcore-trade-offer-commit.patch &&
-     git apply modules/mod-companion-questsync/patches/azerothcore-trade-offer-commit.patch
-   ```
-
-   Skip an already applied patch. If a check fails, reconcile your core revision or existing changes before proceeding; don't force the patch. The receipt patch expects a guard-only baseline and must not be layered over an earlier receipt implementation.
+   Skip an already applied patch. If a check fails, reconcile your core revision or existing changes before proceeding; don't force the patch. The patch expects a core revision without an earlier guard or receipt implementation.
 
    | Build | Companion delivery support |
    | --- | --- |
-   | Neither patch | Quest sync, roster and map pins still work. Companion trade offers are disabled; ordinary player trades and separately configured curated mail do not need the patches. |
-   | Guard only | Guarded automatic and manual surplus offers work. **Collect delivery** falls back to the older trade flow without addon receipts. Named picker requests are unavailable. |
-   | Guard and receipt | Adds named **Take/Craft** requests and addon delivery status. Completion requires a confirmed save, not just a closed trade window. |
+   | Patch not applied | Quest sync, roster and map pins still work. Companion trade offers and named **Take/Craft** requests are unavailable; ordinary player trades and separately configured curated mail do not need the patch. |
+   | Patch applied | Guarded automatic and manual surplus offers work, plus named **Take/Craft** requests and addon delivery status. Completion requires a confirmed save, not just a closed trade window. |
 
 3. For starter bags, apply the [Playerbots initialization patch](patches/mod-playerbots-companion-initialization.patch) from the **mod-playerbots** directory, not the AzerothCore root. Skip it if already applied; if the check fails, reconcile your Playerbots revision rather than forcing it.
 
@@ -180,7 +172,7 @@ All module keys below use the `CompanionQuestSync.` prefix. The [config template
 | `PoolAutoStock` | `0` | Reserve eligible AddClass bodies as free stock automatically: level one, not a Death Knight, offline, not in a login prompt, no custody row in any state, no binding, no guild, no group, not listed by the legacy allocator or the AuctionHouseBot. Rows written this way are marked in `reviewed_by` (`auto-stock: …`). Turn it on for a realm you provisioned yourself; leave it off where stock is reviewed by hand - it is off by default because on a shared realm an AddClass body can be somebody's own alt, and a claim renames the body. Left off, an empty pool logs the eligible count and the line that stocks it (and `.companionsync pool` says the same in game) instead of staying silent. |
 | `GuardFlankAggro` | `0` | Default for **Guard Flanks**. Skip an optional rear-flank action outdoors if a visible idle hostile is within its current aggro range plus 8 yards. It is not a path check. |
 | `TankFirst` / `TankFirstDistance` | `0` / `10.0` | Default for **Tank First**, and leash in yards (5–20). With a tank present, melee DPS waits before starting an attack, rush, or melee approach. The target must be fighting the tank and both the target and companion must be near the tank. |
-| `QuestHunt` / `QuestHuntRadius` | `0` / `30.0` | Realm default and reach in yards (10–60) for the **Hunt** switch below **Engage**. A hunt only ever starts a fight the companion's own quest log still needs, outdoors, out of combat, with the owner grouped: a required kill or a creature that drops a quest item it is short of. It never touches bosses, critters, civilians, quest givers or instances, and a companion set to **Engage: never** never hunts. |
+| `QuestHunt` / `QuestHuntRadius` | `0` / `30.0` | Realm default and reach in yards (10–60) for the **Hunt** switch below **Engage**. A hunt only ever starts a fight a quest log still needs - the companion's own or the owner's - outdoors, out of combat, with the owner grouped: a required kill or a creature that drops a quest item either of them is short of. It never touches bosses, critters, civilians, quest givers or instances, and a companion set to **Engage: never** never hunts. |
 | `ChainLookahead` | `1` | After a hand-in, whisper the next quest in that chain once: its title, who or what starts it, and how far away that giver is. A whisper only — nothing is accepted on your behalf, and the companion still takes the follow-up through the normal sync. |
 | `RoleChangeCooldown` | `60` | Seconds before one companion may be given a different role again (pending changes wait while the companion or the player is fighting or trading). The panel stages a role and an **Apply** button sends it; while the window is open the button counts down with the number the server reports. `0` disables the rate limit, never the out-of-combat rule. Needs `sql/companion-role-lock.sql`. |
 | `AutoProduce` / `AutoTrade` / `MailHome` | `1` / `1` / `1` | Background crafting, guarded town trades, and curated mail are separate switches. `AutoTrade=0` leaves manual offers available on a patched build. |
@@ -216,7 +208,7 @@ In `playerbots.conf`, set `Playerbots.SyncQuestWithPlayer = 0` so Playerbots doe
 | No available race/class or an old companion won't summon | Check reviewed stock or ownership, current character identity, and custody/schema logs. Don't re-enroll an ambiguous body to bypass a refusal. A pool that is empty on a realm you built yourself is the missing step: set `PoolAutoStock = 1` (or run `.companionsync pool` after enabling it) and every eligible level-one body is reserved for you. |
 | Released a companion but the slot is still taken | Automatic retirement finishes once the logout is confirmed; if it was not, the row stays `retiring` and `sql/companion-retirement-maintenance.sql` (plus the portal's maintenance preview) is the backup path. |
 | My own character never got the starter bags | The companion grant is per companion; a player's own character needs `OwnerStarterBags = 1`, `sql/companion-owner-starter-bags.sql` applied, and a login after both. Boot says which half is missing. The grant is once per character - a row in `cq_owner_starter_bags` means it was already spent, even if you have thrown the bags away. |
-| A companion stands still while I fight, or won't take a quest mob | Two different causes. `Engage: mine` used to swallow its first order of each fight - fixed: the pin now repeats while the companion is off-target, and an owner target releases the quest hunt's lease. A companion that *should* be hunting its own quest mobs cares about its own quest log, not yours: it announces what it still needs (`I still need 3 more 'X' to finish 'Y'`) and keeps at the fight it started, so a finished quest on your side does not silence it. |
+| A companion stands still while I fight, or won't take a quest mob | Two different causes. `Engage: mine` used to swallow its first order of each fight - fixed: the pin now repeats while the companion is off-target, and an owner target releases the quest hunt's lease. A companion that *should* be hunting quest mobs answers to both logs, so it keeps fighting a creature its own copy still owes even when your quest is finished, and also takes one your unfinished quests still need. |
 | A new companion didn't receive Portable Holes | Confirm the patched build and starter-bag migration were in place before the claim. The grant only fills empty slots and will not retry after the attempt has been spent. |
 | Quest missing or won't turn in | Check eligibility, quest-log and bag space, and the companion's own objectives. Summon it and bring it to a live, usable ender. Mode `0` disables the module's own hand-ins. |
 | No pins | Open the matching **zone** map, check both server pin settings and the addon, then use `/cpins refresh` with the map open. Check `DataDir` if zone mapping looks wrong. |

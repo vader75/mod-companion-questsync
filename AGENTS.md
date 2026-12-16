@@ -15,10 +15,14 @@ Roles/gear/talents/strategies are described in `docs/companion-roles.md`.
 ## Tests — all must pass before a commit
 
 ```sh
-python -B -m unittest discover -s tests      # 430 tests, 13 skipped (7 known failures on master)
+python -B -m unittest discover -s tests      # all green; the count lives in the runs, do not trust prose counts
 python -B addon/CompanionSync/test_parse.py  # payload parsing, 15 cases
 python -B tests/lua_sandbox.py               # both Lua files load and answer
 ```
+
+The Lua-backed tests (`lua_sandbox.py`, cards, layout, pins, sandbox, transport) need the `lupa`
+module in the interpreter that runs the tests: `python -m pip install lupa`. The realm's
+`D:/Applications/Tools/python` ships without pip, so use the harness python for the suite.
 
 Most of the suite is **source-contract** tests: they read `src/mod_companion_questsync.cpp` as
 text and assert the shape of a function. A behaviour change needs the matching assertion updated

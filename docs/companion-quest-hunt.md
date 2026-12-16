@@ -11,11 +11,11 @@ smallest version of that idea.
 
 ## What it is allowed to fight
 
-Two questions, and both have to be answered by the companion's own quest log:
+Two questions, and either the companion's own quest log or the owner's unfinished quests answers them (both logs count: a companion whose own copy is complete still fights for a player who is short):
 
 | Question | Where the answer comes from |
 | --- | --- |
-| Does it still owe kill credit for this creature? | Unfinished quests' `RequiredNpcOrGo` entries, compared against the companion's own credit count |
+| Does it still owe kill credit for this creature? | Unfinished quests' `RequiredNpcOrGo` entries, compared against the companion's or the owner's credit count |
 | Is it short of a quest item this creature drops? | The quest's `RequiredItemId` list, matched against `ObjectMgr::GetCreatureQuestItemList` |
 
 Being one of those two is necessary but not sufficient. The creature also has to be alive,

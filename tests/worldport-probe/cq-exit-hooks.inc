@@ -4,7 +4,7 @@
         if (!g_cfg.enable || !g_cfg.followThroughTeleport || !player || !player->GetSession())
             return true;
 
-        if (player->GetSession()->IsBot())      // a bot's own teleports are not the player's
+        if (IsBotSession(player->GetSession()))      // a bot's own teleports are not the player's
             return true;
 
         MapEntry const* destination = sMapStore.LookupEntry(mapid);
@@ -31,7 +31,7 @@
         if (!g_cfg.enable || !g_cfg.followThroughTeleport || !player || !player->GetSession())
             return;
 
-        if (player->GetSession()->IsBot())
+        if (IsBotSession(player->GetSession()))
             return;
 
         uint32 const ownerGuid = player->GetGUID().GetCounter();

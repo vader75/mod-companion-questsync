@@ -48,7 +48,7 @@ class TradeSafetyContract(unittest.TestCase):
         self.assertNotIn('g_lastAutoTrade.erase', cancel)
 
     def test_core_rejection_leaves_trade_state_for_playerbot_failure_detection(self):
-        patch = (Path(__file__).resolve().parents[1] / 'patches/azerothcore-trade-offer-guard.patch').read_text()
+        patch = (Path(__file__).resolve().parents[1] / 'patches/azerothcore-trade-offer.patch').read_text()
         self.assertIn('!my_trade->AcceptsOffer() || !his_trade->AcceptsOffer()', patch)
         self.assertIn('my_trade->SetAccepted(false);', patch)
         self.assertIn('his_trade->SetAccepted(false);', patch)

@@ -62,7 +62,7 @@ class InventoryAudit(unittest.TestCase):
         trade = section(WORLD, 'void ApplyPendingTrades()', '/// Bring companions')
         self.assertIn('"cancelled"', trade)
         self.assertNotIn('"completed"', trade)
-        patch = (ROOT / 'patches/azerothcore-trade-offer-commit.patch').read_text(encoding='utf-8')
+        patch = (ROOT / 'patches/azerothcore-trade-offer.patch').read_text(encoding='utf-8')
         self.assertIn('AsyncCommitTransaction(trans).m_future.share()', patch)
         self.assertIn('trader->GetItemCount(entry) == counts.second', patch)
         self.assertLess(patch.index('AsyncCommitTransaction'), patch.index('TRADE_STATUS_TRADE_COMPLETE'))
@@ -78,9 +78,10 @@ class InventoryAudit(unittest.TestCase):
         self.assertIn('ResolveCompanion(player, text.substr(8), bound)', WORLD)
 
     def test_native_guarded_gift_accept_requires_human_opcode_and_full_inventory_delta(self):
-        patch = (ROOT / 'patches/azerothcore-trade-offer-commit.patch').read_text(encoding='utf-8')
+        patch = (ROOT / 'patches/azerothcore-trade-offer.patch').read_text(encoding='utf-8')
         accept = section(patch, '+    bool const guardedOffer', '         _player->SaveInventoryAndGoldToDB(trans);')
-        self.assertIn('if (guardedOffer && IsBot())\n+        return;', accept)
+        self.assertIn('if (myOfferArmed)\n+        return;', accept)
+        self.assertIn('if ((guardedOffer && (_player->IsInCombat() || trader->IsInCombat())) ||', accept)
         self.assertIn('if (guardedOffer)', accept)  # verify legacy guarded offers too
         self.assertIn('info.Status = transferred ? TRADE_STATUS_TRADE_COMPLETE : TRADE_STATUS_TRADE_CANCELED;', patch)
         self.assertIn('AsyncCommitTransaction(trans).m_future.share()', patch)
