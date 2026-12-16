@@ -308,8 +308,32 @@ namespace
             asio::ip::tcp::resolver resolver(ioc);
             beast::tcp_stream stream(ioc);
             auto const expires = std::chrono::milliseconds(job.timeoutMs ? job.timeoutMs : 3000);
+
+            // Bound the name lookup with the same deadline as the request: a synchronous
+            // resolve has no timeout, and a stalled DNS answer would park the single voice
+            // worker indefinitely.
+            asio::steady_timer resolveTimer(ioc, expires);
+            boost::system::error_code resolveError = asio::error::would_block;
+            asio::ip::tcp::resolver::results_type endpoints;
+            bool resolved = false;
+            resolveTimer.async_wait([&](boost::system::error_code ec)
+            {
+                if (!ec)
+                    resolver.cancel();
+            });
+            resolver.async_resolve(url.host, url.port,
+                [&](boost::system::error_code ec, asio::ip::tcp::resolver::results_type results)
+                {
+                    resolveError = ec;
+                    endpoints = std::move(results);
+                    resolved = true;
+                    resolveTimer.cancel();
+                });
+            ioc.run();
+            if (!resolved || resolveError)
+                return false;
+
             stream.expires_after(expires);
-            auto const endpoints = resolver.resolve(url.host, url.port);
             stream.connect(endpoints);
 
             http::request<http::string_body> req{ http::verb::post, url.target, 11 };

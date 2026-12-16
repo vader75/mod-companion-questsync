@@ -168,17 +168,15 @@
                 SendSupplyFailure(owner, nonce, "I don't know a recipe I can share for that item.");
                 return;
             }
-            // No-gather mode stands in for the shopping trip here too: the order
-            // grants the missing reagents exactly as the quiet craft does - scoped
-            // to this craft, never a stockpile. Readiness is checked after, on
-            // what is actually in the bags.
-            GrantCraftReagents(bot, owner, plan.spell);
-            if (!SupplyCraftReady(bot, owner, plan) || bot->IsNonMeleeSpellCast(false) || bot->isMoving())
+            // Preflight everything that does not depend on granting reagents first: a
+            // failed check must fail before anything is put in the companion's bags, or a
+            // failed order leaves granted materials behind for the next attempt.
+            uint32 const batch = SupplyBatchSize(plan, item);
+            if (!batch || !SupplyCraftReady(bot, owner, plan) || bot->IsNonMeleeSpellCast(false) || bot->isMoving())
             {
                 SendSupplyFailure(owner, nonce, "I can't craft that now. Check my materials, bag space and crafting station.");
                 return;
             }
-            uint32 const batch = SupplyBatchSize(plan, item);
             supply.sourcePos = PreflightSupplyCraft(bot, owner, plan, item, batch);
             if (!supply.sourcePos)
             {
@@ -191,10 +189,15 @@
                 SendSupplyFailure(owner, nonce, "I couldn't start a trade, so I kept my materials. Try again when trade is available.");
                 return;
             }
-            // Initiating a trade calls other realm scripts. Re-read the quest
-            // reserve after that hook and immediately before consuming reagents.
-            if (!SupplyCraftReady(bot, owner, plan) || !HasSupplyAuthority(bot, owner, true))
+            // No-gather mode stands in for the shopping trip here too: the order
+            // grants the missing reagents exactly as the quiet craft does - scoped
+            // to this craft, never a stockpile. Track what was granted so a failed
+            // readiness re-check returns exactly that and nothing else.
+            std::vector<std::pair<uint32, uint32>> granted;
+            if (!GrantCraftReagents(bot, owner, plan.spell, &granted) ||
+                !SupplyCraftReady(bot, owner, plan) || !HasSupplyAuthority(bot, owner, true))
             {
+                RevokeGrantedReagents(bot, granted);
                 if (bot->GetTradeData() == opened)
                     CancelSurplusTrade(bot, owner, nullptr);
                 SendSupplyFailure(owner, nonce, "I kept my materials because the crafting requirements changed.");

@@ -115,7 +115,7 @@ class ProfessionContract(unittest.TestCase):
         # the catalog treats a grantable shortfall as ready - and the on-demand order
         # grants the missing reagents before its craft, the same as the quiet path
         self.assertIn("static bool CraftReagentsReady(Player* bot, Player* owner, SpellInfo const* spell)", SOURCE)
-        self.assertIn("static bool GrantCraftReagents(Player* bot, Player* owner, SpellInfo const* spell)", SOURCE)
+        self.assertIn("static bool GrantCraftReagents(Player* bot, Player* owner, SpellInfo const* spell,", SOURCE)
         # one grant implementation, two callers: the quiet craft here, the on-demand
         # order in the supply picker (asserted below)
         self.assertEqual(SOURCE.count("GrantCraftReagents(bot, owner, plan.spell)"), 1)
@@ -128,9 +128,11 @@ class ProfessionContract(unittest.TestCase):
         # the supply picker: readiness is grant-aware, and the grant lands before the check
         picker = (Path(__file__).resolve().parents[1] / "src/SupplyPicker.inc").read_text(encoding="utf-8")
         self.assertIn("if (!CraftReagentsReady(bot, owner, plan.spell))", picker)
-        grant = picker.find("GrantCraftReagents(bot, owner, plan.spell);")
-        ready = picker.find("if (!SupplyCraftReady(bot, owner, plan)")
+        grant = picker.find("GrantCraftReagents(bot, owner, plan.spell, &granted)")
+        preflight = picker.find("if (!batch || !SupplyCraftReady(bot, owner, plan)")
+        ready = picker.find("!SupplyCraftReady(bot, owner, plan) || !HasSupplyAuthority")
         self.assertGreater(grant, 0)
+        self.assertLess(preflight, grant)
         self.assertLess(grant, ready)
 
     def test_flipping_gather_back_on_restores_every_piece(self):

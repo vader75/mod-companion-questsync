@@ -125,13 +125,13 @@ class GapClosers(unittest.TestCase):
         body = slice_from("    /// How long a gap closer is muted for.", 2600)
         # a cooldown, not the spellbook: removing the spell leaves the charge action possible
         # and the warrior never walks in
-        self.assertIn("bot->AddSpellCooldown(closer.spell, 0, now + kGapCloserMuteMs);", body)
+        self.assertIn("bot->GetSpellHistory()->AddCooldown(closer.spell, 0, Milliseconds(kGapCloserMuteMs));", body)
         self.assertNotIn("removeSpell", body)
-        self.assertIn("if (bot->GetSpellCooldownDelay(closer.spell) < kGapCloserMuteMs / 2)", body)
+        self.assertIn("if (bot->GetSpellHistory()->GetRemainingCooldown(closer.spell) < kGapCloserMuteMs / 2)", body)
 
     def test_it_comes_back_the_same_way(self):
         body = SOURCE.split("    void ReconcileRoleSpells(Player* bot, std::string const& role)\n    {", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("bot->RemoveSpellCooldown(closer.spell, true);", body)
+        self.assertIn("bot->GetSpellHistory()->ResetCooldown(closer.spell, true);", body)
 
     def test_it_runs_with_the_role_and_on_the_slow_pass(self):
         self.assertIn("ReconcileRoleSpells(bot, role);", (ROOT / "src/RoleSwitch.inc").read_text(encoding="utf-8"))
@@ -155,6 +155,12 @@ class GapClosers(unittest.TestCase):
     def test_inspect_says_what_was_withheld(self):
         body = slice_from("    static bool HandleInspectCommand(", 7600)
         self.assertIn("gap closers withheld", body)
+
+    def test_inspect_does_not_dereference_an_offline_companion(self):
+        body = slice_from("    static bool HandleInspectCommand(", 7600)
+        block = body.split("if (withheldSpells == g_spellsWithheld.end() || withheldSpells->second.empty())", 1)[1]
+        self.assertIn("if (bot)", block.split("// An unsummoned companion", 1)[1])
+        self.assertLess(block.index("if (bot)"), block.index("bot->getClass()"))
 
 
 class FlankAggroGuard(unittest.TestCase):

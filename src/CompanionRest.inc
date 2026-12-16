@@ -96,8 +96,11 @@ void UpdateRestRecovery()
                 continue;
 
             // Resting only: seated for a drink/eat, or standing still beside the
-            // owner. A companion running along with its owner is left alone.
-            if (!bot->IsSitState() && bot->isMoving())
+            // owner. A companion running along with its owner - or left behind - is
+            // left alone.
+            bool const seated = bot->IsSitState();
+            bool const nearOwner = bot->GetMapId() == owner->GetMapId() && bot->IsWithinDistInMap(owner, 40.0f);
+            if (!seated && (bot->isMoving() || !nearOwner))
                 continue;
 
             uint32 const maxMana = bot->GetMaxPower(POWER_MANA);

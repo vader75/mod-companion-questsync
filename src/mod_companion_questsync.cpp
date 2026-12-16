@@ -71,6 +71,7 @@ extern DBCStorage<AreaTableEntry> sAreaTableStore;
 // Companion voice (CompanionVoice.inc): a blocking HTTP client for one worker thread.
 #include <boost/asio/connect.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include "ObjectAccessor.h"
@@ -3762,16 +3763,24 @@ namespace
         uint32 const fieldCount = header[2];
         uint32 const rowSize = header[3];
 
-        if (fieldCount < 8 || rowSize < fieldCount * 4)
+        // The row buffer is fixed: a malformed or unusual DBC whose declared row is wider
+        // than it (or a header that was cut short) is refused instead of overflowing it.
+        constexpr uint32 kMaxDbcRowSize = 512;
+        if (!in || fieldCount < 8 || rowSize < fieldCount * 4 || rowSize > kMaxDbcRowSize || rows > 10000)
         {
-            LOG_ERROR("server.loading", "[CompanionQuestSync] unexpected WorldMapArea.dbc shape ({} rows, {} fields)", rows, fieldCount);
+            LOG_ERROR("server.loading", "[CompanionQuestSync] unexpected WorldMapArea.dbc shape ({} rows, {} fields, {} bytes/row)",
+                      rows, fieldCount, rowSize);
             return;
         }
 
         for (uint32 r = 0; r < rows; ++r)
         {
-            char row[512] = {};
-            in.read(row, rowSize);
+            char row[kMaxDbcRowSize] = {};
+            if (!in.read(row, rowSize) || in.gcount() != static_cast<std::streamsize>(rowSize))
+            {
+                LOG_ERROR("server.loading", "[CompanionQuestSync] WorldMapArea.dbc ended after {} of {} rows", r, rows);
+                break;
+            }
 
             int32 const* f = reinterpret_cast<int32 const*>(row);
             g_worldMapAreas.push_back({ uint32(f[1]), f[2],
@@ -5553,7 +5562,8 @@ namespace
     // small, bag-room-checked stacks the quiet craft uses - the explicit shop
     // supplies at any mode, every reagent once ProfessionNoGather reaches 2.
     // Scoped to this one craft, never a stockpile.
-    static bool GrantCraftReagents(Player* bot, Player* owner, SpellInfo const* spell)
+    static bool GrantCraftReagents(Player* bot, Player* owner, SpellInfo const* spell,
+                                   std::vector<std::pair<uint32, uint32>>* grantedOut = nullptr)
     {
         bool complete = true;
         for (auto const& [item, need] : CraftReagentRequirements(spell))
@@ -5564,14 +5574,29 @@ namespace
             if (have >= need)
                 continue;
             uint32 const give = need - have;
+            uint32 const before = bot->GetItemCount(item);
             ItemPosCountVec dest;
             if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, item, give) == EQUIP_ERR_OK)
                 if (Item* bought = bot->StoreNewItem(dest, item, true))
                     bot->SendNewItem(bought, give, true, false, true);
+            uint32 const after = bot->GetItemCount(item);
+            if (grantedOut && after > before)
+                grantedOut->emplace_back(item, after - before);
             if (UsableCraftReagentCount(bot, owner, item) < need)
                 complete = false;
         }
         return complete;
+    }
+
+    /// Undo only what GrantCraftReagents put in the bags when an order aborts before the
+    /// craft: a failed order must not leave granted reagents behind for the next attempt.
+    static void RevokeGrantedReagents(Player* bot, std::vector<std::pair<uint32, uint32>> const& granted)
+    {
+        if (!bot)
+            return;
+        for (auto const& [item, count] : granted)
+            if (count)
+                bot->DestroyItemCount(item, count, true);
     }
 
     /// The quiet craft (and the manual Produce report). `maxItems` caps the items a
@@ -8392,6 +8417,16 @@ namespace
         return SellManagedJunk(owner, bot);
     }
 
+    /// RequireGrouped gates quest syncing, not upkeep. The sweep and the instant hooks share
+    /// this predicate so the setting cannot apply to one path and not the other.
+    bool GroupedForQuestSync(Player* owner, Player* bot)
+    {
+        if (!g_cfg.requireGrouped)
+            return true;
+        Group* group = owner ? owner->GetGroup() : nullptr;
+        return group && bot && group->IsMember(bot->GetGUID());
+    }
+
     /// Resolve the owner's companion and check it is a live bot we may touch.
     /// Returns nullptr (with what we learned recorded in `report`) if not.
     Player* ResolveCompanion(Player* owner, SyncReport& report, uint32 botGuid)
@@ -8415,10 +8450,7 @@ namespace
         // level alignment at all - silently, because nothing was logged. The callers now
         // decide what a missing group suppresses.
         if (g_cfg.requireGrouped)
-        {
-            Group* group = owner->GetGroup();
-            report.grouped = group && group->IsMember(bot->GetGUID());
-        }
+            report.grouped = GroupedForQuestSync(owner, bot);
 
         return bot;
     }
@@ -11867,22 +11899,27 @@ public:
             auto const withheldSpells = g_spellsWithheld.find(botGuid);
             if (withheldSpells == g_spellsWithheld.end() || withheldSpells->second.empty())
             {
-                // A muted spell is a cooldown, so the silence here is honest - but a spell that
-                // an older build removed from the spellbook is not, and it has to be named
-                // because only a retrain puts it back.
-                std::string absent;
-                for (GapCloser const& closer : kGapClosers)
+                // An unsummoned companion has no spellbook to probe: `bot` is null for a
+                // bound body that is offline, and touching it here crashed the worldserver.
+                if (bot)
                 {
-                    if (bot->getClass() != closer.klass || bot->HasSpell(closer.spell))
-                        continue;
-                    if (!absent.empty())
-                        absent += ", ";
-                    absent += closer.name;
-                }
+                    // A muted spell is a cooldown, so the silence here is honest - but a spell that
+                    // an older build removed from the spellbook is not, and it has to be named
+                    // because only a retrain puts it back.
+                    std::string absent;
+                    for (GapCloser const& closer : kGapClosers)
+                    {
+                        if (bot->getClass() != closer.klass || bot->HasSpell(closer.spell))
+                            continue;
+                        if (!absent.empty())
+                            absent += ", ";
+                        absent += closer.name;
+                    }
 
-                if (!absent.empty())
-                    handler->PSendSysMessage("  gap closers: {} missing from the spellbook (an older "
-                                             "build removed it) - retrain to restore", absent);
+                    if (!absent.empty())
+                        handler->PSendSysMessage("  gap closers: {} missing from the spellbook (an older "
+                                                 "build removed it) - retrain to restore", absent);
+                }
             }
             else
             {
@@ -14014,6 +14051,11 @@ public:
             if (!IsControlledCompanion(bot, player))
                 continue;
 
+            // The same grouping rule the sweep uses: RequireGrouped limits quest syncing to
+            // grouped companions, so the instant abandon mirror must not bypass it either.
+            if (!GroupedForQuestSync(player, bot))
+                continue;
+
             if (bot->IsQuestRewarded(questId))
                 continue;
 
@@ -14073,6 +14115,11 @@ public:
             }
             Player* bot = FindCompanionPlayer(botGuid);
             if (!IsControlledCompanion(bot, player))
+                continue;
+
+            // RequireGrouped limits quest syncing to grouped companions; the sweep gates
+            // quest copying on it, so the instant accept hook has to as well.
+            if (!GroupedForQuestSync(player, bot))
                 continue;
 
             QuestStatus const before = bot->GetQuestStatus(questId);

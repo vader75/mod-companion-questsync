@@ -36,7 +36,8 @@ class ManaRegenContract(unittest.TestCase):
             "!bot->IsAlive() || bot->IsInCombat() || bot->getPowerType() != POWER_MANA",
             "bot->InBattleground() || IsOnTaxi(bot) || bot->IsBeingTeleported() || bot->GetVehicle()",
             "bot->IsNonMeleeSpellCast(false)",
-            "if (!bot->IsSitState() && bot->isMoving())",
+            "if (!seated && (bot->isMoving() || !nearOwner))",
+            "bot->GetMapId() == owner->GetMapId() && bot->IsWithinDistInMap(owner, 40.0f)",
             "maxMana == 0",
         ):
             self.assertIn(gate, REST)

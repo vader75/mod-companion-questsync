@@ -125,3 +125,12 @@ class Lifecycle(unittest.TestCase):
         accept = section('void OnPlayerQuestAccept(', 'void Addmod_companion_questsyncScripts()')
         self.assertLess(abandon.index('IsControlledCompanion(bot, player)'), abandon.index('AbandonCompanionQuest(bot, slot, questId)'))
         self.assertLess(accept.index('IsControlledCompanion(bot, player)'), accept.index('SyncQuestToBot(player, bot'))
+
+    def test_require_grouped_gates_the_instant_hooks_too(self):
+        abandon = section('void OnPlayerQuestAbandon(', 'void OnPlayerQuestAccept(')
+        accept = section('void OnPlayerQuestAccept(', 'void Addmod_companion_questsyncScripts()')
+        self.assertLess(abandon.index('GroupedForQuestSync(player, bot)'), abandon.index('AbandonCompanionQuest(bot, slot, questId)'))
+        self.assertLess(accept.index('GroupedForQuestSync(player, bot)'), accept.index('SyncQuestToBot(player, bot'))
+        guard = section('bool GroupedForQuestSync(Player* owner, Player* bot)', 'Player* ResolveCompanion(')
+        self.assertIn('if (!g_cfg.requireGrouped)', guard)
+        self.assertIn('group && bot && group->IsMember(bot->GetGUID())', guard)
