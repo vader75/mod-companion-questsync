@@ -1685,7 +1685,7 @@ function G.Refresh()
                 card.releaseButton:Show()
                 card.untrackButton:Show()
             end
-            EnableButton(card.releaseButton, not stale)
+            EnableButton(card.releaseButton, true)
             UpdateMore(card, false)
 
         else
@@ -1810,9 +1810,9 @@ local function CreateWindow()
     frame.formation = {}
     for i, preset in ipairs(FORMATIONS) do
         local button = Button(frame, preset.label, 46, function()
-            G.Formation = preset.name
+            -- Only the server's Formation line moves the highlight: a refused command
+            -- leaves the buttons where the server last said they were.
             G.Run(".companionsync formation " .. preset.name)
-            if G.RefreshFormation then G.RefreshFormation() end
         end, "Formation: companions hold " .. preset.hint, false)
         -- left to right: Close, Tight, Loose, Spread, Off - below Add companion, above the roster
         button:SetPoint("TOPRIGHT", -46 - (#FORMATIONS - i) * 50, -42)

@@ -232,6 +232,17 @@ class SyncTransport(unittest.TestCase):
         self.assertIsNone(self.g.releasing.Bob)
         self.assertIsNotNone(self.visible('Release not confirmed'))
 
+    def test_commands_keep_a_longer_window_than_the_stale_banner(self):
+        self.send('Comp sync 1: ' + A)
+        self.send('Sync capabilities 1 30 0')
+        self.assertTrue(self.g.CanSendCommand())
+        self.advance(60)
+        self.assertFalse(self.g.ServerAlive())
+        self.assertTrue(self.g.CanSendCommand())
+        self.advance(40)
+        self.assertFalse(self.g.CanSendCommand())
+        self.assertFalse(self.g.Action('release', 'Amy'))
+
     def test_release_completion_clears_only_the_removed_companion(self):
         self.send('Comp sync 2: ' + A + '|' + B)
         self.assertTrue(self.g.Action('release', 'Amy'))

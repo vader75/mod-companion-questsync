@@ -196,6 +196,11 @@ class AddonContract(unittest.TestCase):
         self.assertIn('text:match("^Formation (%a+)$")', CORE)
         self.assertIn("G.Formation = formation", CORE)
 
+    def test_click_does_not_claim_the_preset_before_the_server_answers(self):
+        self.assertNotIn("G.Formation = preset.name", UI)
+        handler = UI.split('G.Run(".companionsync formation " .. preset.name)', 1)[0]
+        self.assertNotIn("G.RefreshFormation()", handler.rsplit("Button(frame, preset.label, 46", 1)[1])
+
 
 class DocumentationContract(unittest.TestCase):
     def test_the_doc_says_movement_belongs_to_the_bot(self):

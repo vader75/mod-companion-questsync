@@ -263,6 +263,17 @@ function G.ServerAlive()
     return G.lastServerLineAt ~= nil and time() - G.lastServerLineAt <= G.ServerPatience()
 end
 
+-- Commands may still be sent a little past the heartbeat window; the UI's stale state
+-- keeps its own shorter patience.
+function G.CommandWindow()
+    local patience = G.ServerPatience()
+    return patience < 90 and 90 or patience
+end
+
+function G.CanSendCommand()
+    return G.lastServerLineAt ~= nil and time() - G.lastServerLineAt <= G.CommandWindow()
+end
+
 function G.SnapshotState(kind)
     if kind == "pool" and G.poolEnabled == false then return "disabled" end
     local stamp = kind == "pool" and G.lastStockAt or kind == "roster" and G.lastRosterAt
@@ -925,10 +936,12 @@ function G.Run(command)
 
     -- A dot-command rides chat and is intercepted by the server. With the module absent
     -- there is nothing to intercept it, and the text would simply be said aloud to everyone
-    -- nearby - so stay quiet while the module has not spoken inside its patience window.
-    if not G.ServerAlive() then
+    -- nearby - so stay quiet until the module has spoken recently. The command window is
+    -- longer than the UI's freshness check: a late heartbeat is not proof the module is
+    -- gone, and only the server can answer a command.
+    if not G.CanSendCommand() then
         if G.OnServerMessage then
-            G.OnServerMessage("mod-companion-questsync is not answering - is it enabled?")
+            G.OnServerMessage("mod-companion-questsync has not answered yet - try again in a moment.")
         end
         return false
     end
@@ -940,8 +953,9 @@ end
 function G.Action(verb, name)
     if verb == "release" then
         G.ExpireRequests()
-        if not name or name == "" or G.releasing[name] or G.SnapshotState("roster") ~= "ready"
-            or not G.NameTaken(name) then return false end
+        if not name or name == "" or G.releasing[name] then return false end
+        -- The server is the only authority on whether a release is valid: send it even
+        -- when the roster snapshot is stale and let the server's refusal explain why.
         if not G.Run(".companionsync release " .. name) then return false end
         G.releasing[name] = Clock() + 25
         if G.OnCompanionsChanged then G.OnCompanionsChanged() end
