@@ -26,6 +26,7 @@ particular realm: `mod-companion-questsync` runs on any AzerothCore 3.3.5a tree 
 | [companion-quest-hunt.md](companion-quest-hunt.md) | Quest hunt: the one fight a companion may start on its own, its gates and its reach |
 | [companion-mana-recovery.md](companion-mana-recovery.md) | Why a mana companion sits so long, and the `ManaRegenPercent` rest recovery option |
 | [companion-options-review.md](companion-options-review.md) | Which realm settings belong on a companion's card, and which stay in the conf |
+| [companion-audit-review.md](companion-audit-review.md) | 16 Dec 2026 audit: verified bugs, robustness and ease-of-play findings, proposed build order |
 
 ## Operations and history
 
